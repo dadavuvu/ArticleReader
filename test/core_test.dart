@@ -291,6 +291,23 @@ void main() {
       expect(s.pageOf(Site.dc, 'b', '129'), 1);
     });
 
+    test('custom names override the title, clear on empty, go with the item', () async {
+      final s = Store.instance;
+      const item = Item(site: Site.dc, id: 'cn', title: '원래 제목');
+      await s.addRecent(item);
+      expect(s.displayName(item), '원래 제목');
+      await s.setCustomName(item.key, '  내 이름 ');
+      expect(s.displayName(item), '내 이름');
+      await s.addRecent(item.copyWith(offset: 3)); // a later visit keeps it
+      expect(s.displayName(item), '내 이름');
+      expect(s.exportRaw().keys, contains(Store.kCustomNames), reason: 'backed up');
+      await s.setCustomName(item.key, '');
+      expect(s.displayName(item), '원래 제목');
+      await s.setCustomName(item.key, '다시');
+      await s.removeRecent({item.key});
+      expect(s.customNames, isEmpty);
+    });
+
     test('numeric settings default, clamp to the range and snap to steps', () async {
       final s = Store.instance;
       expect(s.number(NumSetting.textScale), 1.0);

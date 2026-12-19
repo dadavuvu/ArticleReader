@@ -106,6 +106,29 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  /// Custom name for a bookmarked item. 원래 이름 clears it.
+  Future<void> _rename(Item item) async {
+    final ctrl = TextEditingController(text: Store.instance.displayName(item));
+    final name = await showPlain<String>(context, (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const DialogTitle('이름 바꾸기'),
+      TextField(
+        controller: ctrl,
+        autofocus: true,
+        decoration: InputDecoration(hintText: item.title.isEmpty ? item.id : item.title),
+        onSubmitted: (v) => Navigator.pop(ctx, v),
+      ),
+      DialogActions([
+        PlainButton('원래 이름', () => Navigator.pop(ctx, '')),
+        PlainButton('취소', () => Navigator.pop(ctx)),
+        PlainButton('저장', () => Navigator.pop(ctx, ctrl.text), filled: true, icon: Icons.check),
+      ]),
+    ]));
+    ctrl.dispose();
+    if (name == null) return;
+    await Store.instance.setCustomName(item.key, name);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _clearAll() async {
     final ok = await showPlain<bool>(context, (ctx) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       const DialogTitle('전체 삭제'),
@@ -277,6 +300,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         selected: picked, background: true, compact: true)
                     : Row(children: [
                         if (!marked) PlainIconButton(Icons.close, '삭제', () => _deleteKeys({item.key}), background: true, compact: true),
+                        if (marked) PlainIconButton(Icons.edit, '이름 바꾸기', () => _rename(item), background: true, compact: true),
                         // Filled star either way; bookmarked inverts the disc.
                         PlainIconButton(Icons.star, '즐겨찾기', () async {
                           await Store.instance.toggleBookmark(item.key);
@@ -292,7 +316,7 @@ class _HomeScreenState extends State<HomeScreen> {
             decoration: BoxDecoration(border: Border(top: Eink.hairline(context))),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(
-                child: Text(item.title.isEmpty ? item.id : item.title,
+                child: Text(Store.instance.displayName(item),
                     maxLines: 2, overflow: TextOverflow.ellipsis, style: text.labelLarge?.copyWith(fontWeight: FontWeight.w700, height: 1.2)),
               ),
               if (item.author.isNotEmpty)

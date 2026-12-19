@@ -131,7 +131,7 @@ class _ListScreenState extends State<ListScreen> {
       body: SafeArea(
         bottom: false,
         child: Column(children: [
-          TopBar(title: _name.isEmpty ? widget.id : _name, actions: [
+          TopBar(title: store.displayName(_item), actions: [
             PlainIconButton(Icons.star, '즐겨찾기', () async {
               await store.addRecent(_item);
               await store.toggleBookmark(_item.key);

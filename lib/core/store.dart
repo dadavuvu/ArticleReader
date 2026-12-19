@@ -25,9 +25,10 @@ class Store {
   static const kLineSpacing = 'ArticleReaderLineSpacing';
   static const kMargin = 'ArticleReaderMargin';
   static const kReadingFont = 'ArticleReaderReadingFont';
+  static const kCustomNames = 'ArticleReaderCustomNames';
   static const appKeys = [
     kRecent, kBookmarks, kVisited, kPageRestore, kTheme, kChannel, //
-    kTextScale, kUiScale, kLineSpacing, kMargin, kReadingFont,
+    kTextScale, kUiScale, kLineSpacing, kMargin, kReadingFont, kCustomNames,
   ];
 
   static const _maxPageRestore = 100;
@@ -101,6 +102,33 @@ class Store {
     }
     items.removeWhere((i) => keys.contains(i.key));
     await _saveRecent(items);
+    final names = customNames;
+    if (keys.any(names.containsKey)) {
+      names.removeWhere((k, _) => keys.contains(k));
+      await _write(kCustomNames, jsonEncode(names));
+    }
+  }
+
+  // ---- custom names ----
+
+  /// Names the user gave bookmarked items, by [Item.key]. Kept apart from the
+  /// recent list, whose titles are rewritten from the site on every visit.
+  Map<String, String> get customNames {
+    try {
+      final v = jsonDecode(_prefs.getString(kCustomNames) ?? '{}');
+      if (v is Map) return {for (final e in v.entries) if (e.value is String) '${e.key}': e.value as String};
+    } catch (_) {}
+    return {};
+  }
+
+  /// The name shown for [item]: the custom one if set, else its title.
+  String displayName(Item item) => customNames[item.key] ?? (item.title.isEmpty ? item.id : item.title);
+
+  /// Sets or, for an empty [name], clears the custom name of [key].
+  Future<void> setCustomName(String key, String name) async {
+    final names = customNames;
+    name.trim().isEmpty ? names.remove(key) : names[key] = name.trim();
+    await _write(kCustomNames, jsonEncode(names));
   }
 
   // ---- bookmarks ----
