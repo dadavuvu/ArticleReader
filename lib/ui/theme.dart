@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../core/net.dart' show kWeb;
+
 /// Current theme; `MaterialApp` listens to it. Initialised from [Store] in main.
 final darkMode = ValueNotifier<bool>(false);
 
-/// Whole-interface zoom ([UiScale]) and reader text size. Initialised from
-/// [Store] in main, changed in 설정.
+/// Whole-interface zoom ([UiScale]) and the reader page style. Initialised
+/// from [Store] in main, changed in 설정.
 final uiScale = ValueNotifier<double>(1.0);
 final textScale = ValueNotifier<double>(1.0);
+final lineSpacing = ValueNotifier<double>(1.6);
+final readerMargin = ValueNotifier<double>(1.0);
+final sansReading = ValueNotifier<bool>(false);
 
 /// Zooms everything below it, dialogs included: lays the app out in a
 /// smaller (or larger) logical screen and stretches it to the real one. Text,
@@ -525,13 +530,19 @@ class ErrorBox extends StatelessWidget {
   static String describe(Object error) => switch (error.toString()) {
         'TIMEOUT' => '응답 시간이 초과되었습니다.',
         'NETWORK' => '네트워크에 연결할 수 없습니다.',
-        'CHALLENGE_FAILED' => '사이트의 봇 확인을 통과하지 못했습니다.',
+                'CHALLENGE_FAILED' => '사이트의 봇 확인을 통과하지 못했습니다.',
         'WEB_PROXY_DOWN' => 'Chrome 미리보기용 프록시가 꺼져 있습니다. dart run tool/cors_proxy.dart 를 실행하세요.',
         'GALLERY_NOT_FOUND' || 'UNKNOWN_GALLERY' => '갤러리/채널을 찾을 수 없습니다.',
         'ARTICLE_NOT_FOUND' => '글을 찾을 수 없습니다.',
         'CONTENT_NOT_FOUND' => '본문을 읽을 수 없습니다.',
         final c => '오류: $c',
       };
+
+  /// After a failed bot check, a retry shows the check on screen (Fetcher),
+  /// so the button says so.
+  static Widget retryButton(String code, VoidCallback onRetry) => code == 'CHALLENGE_FAILED' && !kWeb
+      ? PlainButton('봇 확인 열기', onRetry, filled: true, icon: Icons.verified_user)
+      : PlainButton('다시 시도', onRetry, filled: true, icon: Icons.refresh);
 
   @override
   Widget build(BuildContext context) => Center(
@@ -545,7 +556,7 @@ class ErrorBox extends StatelessWidget {
               Text(describe(code), textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge),
               if (onRetry != null) ...[
                 const SizedBox(height: 24),
-                PlainButton('다시 시도', onRetry, filled: true, icon: Icons.refresh),
+                retryButton(code, onRetry!),
               ],
             ],
           ),

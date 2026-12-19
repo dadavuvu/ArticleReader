@@ -24,3 +24,6 @@ build/
 .idea/
 legacy/node_modules/
 legacy/dist/
+
+CLAUDE.MD
+AGENTS.md

@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:articlereader/core/backup.dart';
-import 'package:articlereader/core/fetcher.dart';
 import 'package:articlereader/core/models.dart';
 import 'package:articlereader/core/net.dart';
 import 'package:articlereader/core/paginator.dart';
@@ -230,22 +229,29 @@ void main() {
 
   group('challenge detection', () {
     test('plain page is not a challenge', () {
-      expect(Fetcher.looksLikeChallenge(200, fixture('dc_list.html')), isFalse);
-      expect(Fetcher.looksLikeChallenge(200, fixture('arca_list.html')), isFalse);
+      expect(looksLikeChallenge(200, fixture('dc_list.html')), isFalse);
+      expect(looksLikeChallenge(200, fixture('arca_list.html')), isFalse);
     });
 
     test('cloudflare interstitial is', () {
-      expect(Fetcher.looksLikeChallenge(403, '<title>Just a moment...</title><div id="challenge-running">'), isTrue);
+      expect(looksLikeChallenge(403, '<title>Just a moment...</title><div id="challenge-running">'), isTrue);
+    });
+
+    test('any refusal or challenge counts, on any site and status', () {
+      expect(looksLikeChallenge(403, '<h1>Access denied</h1>'), isTrue);
+      expect(looksLikeChallenge(429, ''), isTrue);
+      expect(looksLikeChallenge(200, fixture('arca_challenge.html')), isTrue);
+      expect(looksLikeChallenge(503, '<h1>Service Unavailable</h1>'), isFalse, reason: 'retried as a server error');
     });
 
     test('real Arca challenge page is detected, real pages are not', () {
       // arca_challenge.html: what Arca returned to Dart's HTTP client (403).
-      expect(Fetcher.looksLikeChallenge(403, fixture('arca_challenge.html')), isTrue);
-      expect(Fetcher.isChallengePage(fixture('arca_challenge.html')), isTrue);
+      expect(looksLikeChallenge(403, fixture('arca_challenge.html')), isTrue);
+      expect(isChallengePage(fixture('arca_challenge.html')), isTrue);
       // The WebView accepts a page only when it is not a challenge, whatever
       // the status; normal pages must never look like one.
       for (final f in ['arca_list.html', 'arca_article.html', 'dc_list.html', 'dc_article.html']) {
-        expect(Fetcher.isChallengePage(fixture(f)), isFalse, reason: f);
+        expect(isChallengePage(fixture(f)), isFalse, reason: f);
       }
     });
   });
@@ -285,15 +291,26 @@ void main() {
       expect(s.pageOf(Site.dc, 'b', '129'), 1);
     });
 
-    test('scales default to 1.0, clamp to the range and snap to steps', () async {
-      expect(Store.instance.textScale, 1.0);
-      await Store.instance.setTextScale(1.23);
-      expect(Store.instance.textScale, closeTo(1.2, 1e-9));
-      await Store.instance.setUiScale(9);
-      expect(Store.instance.uiScale, closeTo(Store.maxScale, 1e-9));
-      await Store.instance.setUiScale(0.1);
-      expect(Store.instance.uiScale, closeTo(Store.minScale, 1e-9));
-      expect(Store.instance.exportRaw().keys, containsAll([Store.kTextScale, Store.kUiScale]), reason: 'backed up');
+    test('numeric settings default, clamp to the range and snap to steps', () async {
+      final s = Store.instance;
+      expect(s.number(NumSetting.textScale), 1.0);
+      expect(s.number(NumSetting.lineSpacing), 1.6);
+      await s.setNumber(NumSetting.textScale, 1.23);
+      expect(s.number(NumSetting.textScale), 1.2);
+      await s.setNumber(NumSetting.textScale, 0.1);
+      expect(s.number(NumSetting.textScale), 0.5);
+      await s.setNumber(NumSetting.uiScale, 9);
+      expect(s.number(NumSetting.uiScale), 1.5);
+      await s.setNumber(NumSetting.margin, 1.3);
+      expect(s.number(NumSetting.margin), 1.25);
+      // Steps from the minimum compare equal however they are reached.
+      expect(NumSetting.lineSpacing.snap(1.2 + 0.1 + 0.1 + 0.1), 1.5);
+      await s.setNumber(NumSetting.lineSpacing, 1.8);
+      await s.setSansReading(true);
+      expect(s.sansReading, isTrue);
+      expect(s.exportRaw().keys,
+          containsAll([Store.kTextScale, Store.kUiScale, Store.kLineSpacing, Store.kMargin, Store.kReadingFont]),
+          reason: 'backed up');
     });
 
     test('visited key matches legacy URL format', () async {

@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:articlereader/core/models.dart';
 import 'package:articlereader/core/store.dart';
+import 'package:articlereader/core/updater.dart';
 import 'package:articlereader/main.dart';
+import 'package:articlereader/ui/reader_screen.dart';
 import 'package:articlereader/ui/settings_screen.dart';
 import 'package:articlereader/ui/theme.dart';
 import 'package:flutter/material.dart';
@@ -97,6 +99,7 @@ void main() {
       await boot(tester, prefs: {Store.kChannel: test ? 'test' : 'stable'});
       await tester.tap(find.bySemanticsLabel('설정'));
       await tester.pump();
+      await tester.ensureVisible(find.text('업데이트 확인'));
       await tester.tap(find.text('업데이트 확인'));
       await tester.pump();
       expect(find.text('테스트 채널'), test ? findsOneWidget : findsNothing);
@@ -119,5 +122,58 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
     uiScale.value = 1.0;
     await tester.pump();
+  });
+
+  testWidgets('reader shows the title box once, closes it on tap, and follows the page style', (tester) async {
+    await boot(tester);
+    await tester.runAsync(() async {
+      await Store.instance.writeText('t2', List.filled(400, '가나다 라마바').join('\n'));
+      await Store.instance.addRecent(const Item(
+        site: Site.text, id: 't2', articleNo: null, title: '제목 상자', author: '', thumbnail: '', offset: 0,
+      ));
+    });
+    await tester.pumpWidget(MaterialApp(theme: Eink.theme(dark: false), home: const ReaderScreen(site: Site.text, id: 't2')));
+    Future<void> settle() async {
+      for (var i = 0; i < 20; i++) {
+        // File reads need real time; the paginator's yields need fake time.
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+    }
+
+    await settle();
+    // Title on page 1 plus the box over it.
+    expect(find.text('제목 상자'), findsNWidgets(2));
+    await tester.tapAt(const Offset(700, 300));
+    await tester.pump();
+    expect(find.text('제목 상자'), findsOneWidget, reason: 'tap closes the box and does not turn');
+    expect(find.text('1 / '), findsNothing);
+
+    double lineGap() {
+      final lines = tester.widgetList<Text>(find.textContaining('가나다')).toList();
+      return tester.getTopLeft(find.byWidget(lines[1])).dy - tester.getTopLeft(find.byWidget(lines[0])).dy;
+    }
+
+    final before = lineGap();
+    lineSpacing.value = 2.2;
+    await tester.pumpWidget(MaterialApp(theme: Eink.theme(dark: false), home: const ReaderScreen(site: Site.text, id: 't2')));
+    await settle();
+    await tester.tapAt(const Offset(10, 300)); // closes the box of the reopened article
+    await tester.pump();
+    expect(lineGap(), greaterThan(before * 1.3));
+    lineSpacing.value = 1.6;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2)); // page-number timer
+  });
+
+  testWidgets('launch update dialog shows the found version without checking again', (tester) async {
+    await boot(tester);
+    await tester.pumpWidget(MaterialApp(
+      theme: Eink.theme(dark: false),
+      home: const Scaffold(body: UpdateDialog(found: UpdateInfo('1.06', 'v1.08', true, 'https://example.com/a.apk'))),
+    ));
+    expect(find.text('최신 버전  v1.08'), findsOneWidget);
+    expect(find.text('새 버전 받기'), findsOneWidget);
+    expect(find.text('확인 중...'), findsNothing);
   });
 }

@@ -19,7 +19,8 @@ class ListScreen extends StatefulWidget {
 }
 
 class _ListScreenState extends State<ListScreen> {
-  static const _rowHeight = 72.0;
+  /// Two lines of text and little else, so a screen holds more posts.
+  static const _rowHeight = 56.0;
 
   /// Upper bound of site pages fetched in one go when restoring an offset.
   static const _maxPagesPerFill = 10;
@@ -169,7 +170,15 @@ class _ListScreenState extends State<ListScreen> {
       for (final row in rows) _rowTile(row, visited.contains(Store.visitKey(widget.site, widget.id, row.articleNo))),
       if (_loading) const Padding(padding: EdgeInsets.all(8), child: Center(child: Text('불러오는 중...'))),
       if (_restoreNote) const Padding(padding: EdgeInsets.all(8), child: Text('저장된 위치까지 불러오지 못해 끝부분을 표시합니다.')),
-      if (_error != null) Padding(padding: const EdgeInsets.all(8), child: Text(ErrorBox.describe(_error!))),
+      // A later site page failed; the rows so far stay.
+      if (_error != null && !_loading)
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Row(children: [
+            Expanded(child: Text(ErrorBox.describe(_error!))),
+            ErrorBox.retryButton(_error!, _fill),
+          ]),
+        ),
     ]);
   }
 
@@ -185,8 +194,13 @@ class _ListScreenState extends State<ListScreen> {
       child: Container(
         height: _rowHeight,
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(border: Border(bottom: Eink.hairline(context))),
+        // Read posts sit on the grey band, so they stand out in a list.
+        decoration: BoxDecoration(
+          color: visited ? cs.surfaceContainerHighest : null,
+          border: Border(bottom: Eink.hairline(context)),
+        ),
         child: Row(children: [
+          if (visited) ...[Icon(Icons.check_circle, size: 20, color: cs.onSurfaceVariant), const SizedBox(width: 12)],
           Expanded(
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text.rich(
@@ -207,18 +221,17 @@ class _ListScreenState extends State<ListScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 // As in the legacy list: unvisited bold and underlined, visited
-                // light. Weight survives e-ink; light grey would not.
+                // light, here also in the grey and marked with a check.
                 style: text.bodyLarge?.copyWith(
                   fontWeight: visited ? FontWeight.w300 : FontWeight.w700,
                   decoration: visited ? null : TextDecoration.underline,
+                  color: visited ? cs.onSurfaceVariant : null,
                 ),
               ),
-              const SizedBox(height: 2),
               Text('${row.author}  ·  #${row.articleNo}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             ]),
           ),
-          if (visited) Icon(Icons.done, size: 18, color: cs.onSurfaceVariant),
         ]),
       ),
     );

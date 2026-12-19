@@ -47,6 +47,7 @@ class Sources {
   static final _regularGalleries = <String>{};
 
   static Future<ListPage> _dcList(String id, int page) async {
+    // The legacy app's query.
     final q = 'id=${Uri.encodeQueryComponent(id)}&page=$page';
     if (!_regularGalleries.contains(id)) {
       final (body, finalUri) = await Fetcher.instance.fetch('$_dcHost/mgallery/board/lists/?$q');
@@ -57,21 +58,36 @@ class Sources {
     return parseDcList(await Fetcher.instance.html('$_dcHost/board/lists/?$q'));
   }
 
+  /// Selectors and rules as in the legacy app (components/dc/list.js).
   static ListPage parseDcList(String body) {
     final doc = html_parser.parse(body);
-    if (doc.querySelector('.gall_list') == null) throw const ScrapeException('GALLERY_NOT_FOUND');
-    final name = doc.querySelector('.page_head > * > * > *')?.text.trim() ?? '';
+    if (doc.querySelector('.delet') != null || (doc.head?.innerHtml.contains('해당 갤러리는 존재하지 않습니다') ?? false)) {
+      throw const ScrapeException('GALLERY_NOT_FOUND');
+    }
+    // Only the first text node: the rest of the heading is buttons.
+    final name = _nonEmpty(doc.querySelector('.page_head > * > * > *')?.nodes.firstOrNull?.text) ?? '';
     final rows = <ListRow>[];
-    for (final tr in doc.querySelectorAll('.gall_list tbody tr.ub-content.us-post')) {
-      final no = tr.attributes['data-no'] ?? '';
-      if (int.tryParse(no) == null) continue; // notices and ads have no number
-      final a = tr.querySelector('td.gall_tit a.ub-word') ?? tr.querySelector('td.gall_tit a');
-      final title = a?.text.trim() ?? '';
+    for (final tr in doc.querySelectorAll('.gall_list tbody tr.ub-content')) {
+      if (tr.classes.contains('notice_cont') || !tr.classes.contains('us-post')) continue;
+      if (tr.querySelector('.icon_notice') != null) continue;
+      final no = _nonEmpty(tr.attributes['data-no']) ?? _nonEmpty(tr.querySelector('td.gall_num')?.text);
+      if (no == null) continue;
+      final a = tr.querySelector('td.gall_tit a.ub-word') ?? tr.querySelector('td.gall_tit > a:not(.reply_num)');
+      if (a == null) continue;
       final nick = tr.querySelector('.nickname');
-      final author = (nick?.attributes['title'] ?? nick?.text ?? '').trim();
-      rows.add(ListRow(no, title, author));
+      final author = _nonEmpty(nick?.attributes['title']) ??
+          _nonEmpty(nick?.text) ??
+          _nonEmpty(tr.querySelector('.wr_name')?.text) ??
+          '';
+      rows.add(ListRow(no, a.text.trim(), author));
     }
     return ListPage(name, rows);
+  }
+
+  /// [s] trimmed, or null if that leaves nothing (JS `?.trim() ||`).
+  static String? _nonEmpty(String? s) {
+    final t = s?.trim();
+    return t == null || t.isEmpty ? null : t;
   }
 
   static Future<ListPage> _arcaList(String id, int page) async {
@@ -81,25 +97,24 @@ class Sources {
 
   static final _arcaNo = RegExp(r'/b/[^/]+/(\d+)');
 
+  /// Selectors and rules as in the legacy app (components/arcalive/list.js).
   static ListPage parseArcaList(String body, String channelId) {
     final doc = html_parser.parse(body);
     if (doc.querySelector('.error-code') != null) throw const ScrapeException('UNKNOWN_GALLERY');
-    final name = doc.querySelector('.board-title')?.text.trim().replaceAll(RegExp(r'\s+'), ' ') ??
-        doc.querySelector('title')?.text.split(' - ').first.trim() ??
-        channelId;
+    final name = _nonEmpty(doc.querySelector('.head > .title')?.text) ?? channelId;
     final rows = <ListRow>[];
     for (final a in doc.querySelectorAll('.article-list > .list-table a.vrow.column')) {
       if (a.classes.contains('notice')) continue;
+      final badge = _nonEmpty(a.querySelector('.badge.badge-success')?.text) ?? '';
+      final titleEl = a.querySelector('.title') ?? a.querySelector('.vcol.col-title');
+      if (titleEl == null) continue;
+      // The first child is the title text; badges and comment counts follow.
+      final title = _nonEmpty(titleEl.nodes.firstOrNull?.text) ?? titleEl.text.trim();
+      final author = _nonEmpty(a.querySelector('.user-info > span:nth-child(1)')?.text) ??
+          _nonEmpty(a.querySelector('.user-info')?.text) ??
+          '';
       final no = _arcaNo.firstMatch(a.attributes['href'] ?? '')?.group(1);
       if (no == null) continue;
-      final titleEl = a.querySelector('.title');
-      final badge = titleEl?.querySelector('.badge')?.text.trim() ?? '';
-      titleEl?.querySelectorAll('.badge').forEach((e) => e.remove());
-      final title = titleEl?.text.trim() ?? '';
-      final author = (a.querySelector('.user-info > span:nth-child(1)') ?? a.querySelector('.user-info'))
-              ?.text
-              .trim() ??
-          '';
       rows.add(ListRow(no, title, author, badge));
     }
     return ListPage(name, rows);
@@ -153,8 +168,12 @@ class Sources {
     if (doc.querySelector('.error-code') != null) throw const ScrapeException('ARTICLE_NOT_FOUND');
     final content = doc.querySelector('.article-content');
     if (content == null) throw const ScrapeException('CONTENT_NOT_FOUND');
-    final title = doc.querySelector('.article-head .title-row .title')?.text.trim() ?? '';
-    final author = doc.querySelector('.article-head .user-info')?.text.trim() ?? '';
+    // As in the legacy app (components/arcalive/article.js): the category
+    // badge is not part of the title.
+    final titleEl = doc.querySelector('.article-head .title-row .title');
+    titleEl?.querySelector('.badge')?.remove();
+    final title = titleEl?.text.trim() ?? '';
+    final author = doc.querySelector('.member-info .user-info a')?.text.trim() ?? '';
     final blocks = toBlocks(content, _arcaHost, imageAttrs: const ['data-src', 'src']);
     return Article(title, author, _firstImage(blocks), blocks);
   }

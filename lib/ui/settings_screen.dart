@@ -49,6 +49,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         },
                       ),
                     ),
+                    _row('화면 배율', subtitle: '아이콘, 버튼, 글자 전체', trailing: _stepper(uiScale, NumSetting.uiScale)),
+                    _section('본문 스타일'),
+                    _row('글자 크기', trailing: _stepper(textScale, NumSetting.textScale)),
+                    _row('줄 간격', subtitle: '글자 크기의 배수', trailing: _stepper(lineSpacing, NumSetting.lineSpacing, percent: false)),
+                    _row('여백', subtitle: '페이지 가장자리', trailing: _stepper(readerMargin, NumSetting.margin)),
+                    _row(
+                      '글꼴',
+                      trailing: Segmented<bool>(
+                        options: const {false: '바탕', true: '돋움'},
+                        value: sansReading.value,
+                        onChanged: (sans) async {
+                          sansReading.value = sans;
+                          await store.setSansReading(sans);
+                          setState(() {});
+                        },
+                      ),
+                    ),
+                    _section('기타'),
                     _row(
                       '업데이트 채널',
                       subtitle: '테스트 채널은 미리 보기 빌드를 받습니다.',
@@ -61,9 +79,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         },
                       ),
                     ),
-                    _row('글자 크기', subtitle: '본문 글자', trailing: _stepper(textScale, store.setTextScale)),
-                    _row('화면 배율', subtitle: '아이콘, 버튼, 글자 전체', trailing: _stepper(uiScale, store.setUiScale)),
-                    _row('업데이트 확인', icon: Icons.system_update_alt, onTap: () => showPlain<void>(context, (_) => const _UpdateDialog())),
+                    _row('업데이트 확인', icon: Icons.system_update_alt, onTap: () => showPlain<void>(context, (_) => const UpdateDialog())),
                     _row(
                       '백업 / 복원',
                       icon: Icons.save,
@@ -83,14 +99,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// [-] 100% [+], in Store.scaleStep steps. Applied at once; the setting
-  /// is saved and the notifier redraws the app (or the next reader page).
-  Widget _stepper(ValueNotifier<double> value, Future<void> Function(double) save) {
+  /// [-] 100% [+], in the setting's steps. Applied at once; the setting is
+  /// saved and the notifier redraws the app (or the next reader page).
+  Widget _stepper(ValueNotifier<double> value, NumSetting setting, {bool percent = true}) {
     void change(double delta) {
-      final next = double.parse((value.value + delta).clamp(Store.minScale, Store.maxScale).toStringAsFixed(1));
+      final next = setting.snap(value.value + delta);
       if (next == value.value) return;
       value.value = next;
-      save(next);
+      Store.instance.setNumber(setting, next);
       setState(() {});
     }
 
@@ -98,15 +114,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        PlainIconButton(Icons.remove, '줄이기', v > Store.minScale + 0.01 ? () => change(-Store.scaleStep) : null),
+        PlainIconButton(Icons.remove, '줄이기', v > setting.min ? () => change(-setting.step) : null),
         SizedBox(
           width: 56,
-          child: Text('${(v * 100).round()}%', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall),
+          child: Text(percent ? '${(v * 100).round()}%' : v.toStringAsFixed(1),
+              textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall),
         ),
-        PlainIconButton(Icons.add, '키우기', v < Store.maxScale - 0.01 ? () => change(Store.scaleStep) : null),
+        PlainIconButton(Icons.add, '키우기', v < setting.max ? () => change(setting.step) : null),
       ],
     );
   }
+
+  Widget _section(String title) => Container(
+        alignment: Alignment.bottomLeft,
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+        decoration: BoxDecoration(border: Border(bottom: Eink.hairline(context))),
+        child: Text(title,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      );
 
   Widget _row(String title, {String? subtitle, Widget? trailing, IconData? icon, VoidCallback? onTap}) {
     final text = Theme.of(context).textTheme;
@@ -140,17 +165,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-class _UpdateDialog extends StatefulWidget {
-  const _UpdateDialog();
-  @override
-  State<_UpdateDialog> createState() => _UpdateDialogState();
+/// Checks for a new version once at launch, quietly: the dialog opens only
+/// when there is one, and a failed check (offline) says nothing.
+Future<void> checkUpdateOnLaunch(BuildContext? Function() context) async {
+  try {
+    final info = await Updater.check(testChannel: Store.instance.testChannel);
+    if (!info.available) return;
+    final c = context();
+    if (c != null && c.mounted) await showPlain<void>(c, (_) => UpdateDialog(found: info));
+  } catch (_) {
+    // Offline or GitHub down; 설정 > 업데이트 확인 shows the error.
+  }
 }
 
-class _UpdateDialogState extends State<_UpdateDialog> {
+class UpdateDialog extends StatefulWidget {
+  /// [found]: a result already fetched (launch check), shown without asking.
+  const UpdateDialog({super.key, this.found});
+  final UpdateInfo? found;
+
+  @override
+  State<UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<UpdateDialog> {
   final bool _test = Store.instance.testChannel;
   bool _busy = false;
   String? _error;
-  UpdateInfo? _info;
+  late UpdateInfo? _info = widget.found;
 
   Future<void> _check() async {
     setState(() {

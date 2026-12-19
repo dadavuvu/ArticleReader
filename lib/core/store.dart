@@ -22,10 +22,13 @@ class Store {
   // restore to the defaults.
   static const kTextScale = 'ArticleReaderTextScale';
   static const kUiScale = 'ArticleReaderUiScale';
-  static const appKeys = [kRecent, kBookmarks, kVisited, kPageRestore, kTheme, kChannel, kTextScale, kUiScale];
-
-  /// Allowed range of both scales, in [scaleStep] steps.
-  static const minScale = 0.8, maxScale = 1.5, scaleStep = 0.1;
+  static const kLineSpacing = 'ArticleReaderLineSpacing';
+  static const kMargin = 'ArticleReaderMargin';
+  static const kReadingFont = 'ArticleReaderReadingFont';
+  static const appKeys = [
+    kRecent, kBookmarks, kVisited, kPageRestore, kTheme, kChannel, //
+    kTextScale, kUiScale, kLineSpacing, kMargin, kReadingFont,
+  ];
 
   static const _maxPageRestore = 100;
 
@@ -165,16 +168,14 @@ class Store {
   bool get dark => _prefs.getString(kTheme) == 'black';
   Future<void> setDark(bool v) => _write(kTheme, v ? 'black' : 'white');
 
-  /// Reader text size, 1.0 = 30 lines per screen height.
-  double get textScale => _scale(kTextScale);
-  Future<void> setTextScale(double v) => _write(kTextScale, _clampScale(v).toStringAsFixed(1));
+  /// Value of a numeric setting, clamped and snapped (a backup may hold
+  /// anything).
+  double number(NumSetting s) => s.snap(double.tryParse(_prefs.getString(s.key) ?? '') ?? s.fallback);
+  Future<void> setNumber(NumSetting s, double v) => _write(s.key, s.snap(v).toString());
 
-  /// Whole-interface zoom, 1.0 = as designed.
-  double get uiScale => _scale(kUiScale);
-  Future<void> setUiScale(double v) => _write(kUiScale, _clampScale(v).toStringAsFixed(1));
-
-  double _scale(String key) => _clampScale(double.tryParse(_prefs.getString(key) ?? '') ?? 1.0);
-  static double _clampScale(double v) => ((v.clamp(minScale, maxScale) / scaleStep).round() * scaleStep);
+  /// Reader body in Dotum instead of Batang.
+  bool get sansReading => _prefs.getString(kReadingFont) == 'dotum';
+  Future<void> setSansReading(bool v) => _write(kReadingFont, v ? 'dotum' : 'batang');
 
   bool get testChannel => _prefs.getString(kChannel) == 'test';
   Future<void> setTestChannel(bool v) => _write(kChannel, v ? 'test' : 'stable');
@@ -234,5 +235,31 @@ class Store {
     await for (final f in dir.list()) {
       if (f is File) await f.delete();
     }
+  }
+}
+
+/// A numeric setting with its range. Stored as a decimal string.
+class NumSetting {
+  const NumSetting._(this.key, {required this.min, required this.max, required this.step, this.fallback = 1.0});
+  final String key;
+  final double min, max, step, fallback;
+
+  /// Reader text size. 1.0 = 30 lines of the default spacing per screen height.
+  static const textScale = NumSetting._(Store.kTextScale, min: 0.5, max: 2.5, step: 0.1);
+
+  /// Whole-interface zoom, 1.0 = as designed.
+  static const uiScale = NumSetting._(Store.kUiScale, min: 0.8, max: 1.5, step: 0.1);
+
+  /// Reader line height as a multiple of the font size.
+  static const lineSpacing = NumSetting._(Store.kLineSpacing, min: 1.2, max: 2.2, step: 0.1, fallback: 1.6);
+
+  /// Reader page margins, 1.0 = the default book margins.
+  static const margin = NumSetting._(Store.kMargin, min: 0.5, max: 2.0, step: 0.25);
+
+  /// [v] clamped to the range and rounded to a step. Rounded to 2 decimals so
+  /// steps compare equal (0.1 * 3 is not 0.3).
+  double snap(double v) {
+    final stepped = min + ((v.clamp(min, max) - min) / step).round() * step;
+    return double.parse(stepped.clamp(min, max).toStringAsFixed(2));
   }
 }

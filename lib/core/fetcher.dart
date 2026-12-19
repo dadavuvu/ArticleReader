@@ -7,7 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'models.dart';
 import 'net.dart';
 
-export 'net.dart' show kUserAgent;
+export 'net.dart' show kUserAgent, looksLikeChallenge, isChallengePage;
 
 /// Cookie handling that never fails a request. dio_cookie_manager rejects the
 /// whole response when one Set-Cookie is malformed, and DCInside sends
@@ -54,13 +54,15 @@ class SafeCookies extends Interceptor {
 /// and that host stays on the WebView for the rest of the session.
 ///
 /// In the Chrome preview ([kWeb]) requests go through `tool/cors_proxy.dart`
-/// because the browser blocks cross-site reads, and there is no WebView to
-/// solve a challenge.
+/// because the browser blocks cross-site reads. The proxy solves bot checks
+/// itself, in a headless Chrome.
 class Fetcher {
   Fetcher._() {
     _dio = Dio(BaseOptions(
       connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 15),
+      // In the preview the proxy may be solving a bot check in headless
+      // Chrome (up to 45 s, see tool/cors_proxy.dart).
+      receiveTimeout: kWeb ? const Duration(seconds: 60) : const Duration(seconds: 15),
       responseType: ResponseType.plain,
       validateStatus: (_) => true,
       // The browser forbids these headers, and custom ones would force a CORS
@@ -79,7 +81,8 @@ class Fetcher {
   static final Fetcher instance = Fetcher._();
 
   static const _attempts = 3;
-  static const _challengeTimeout = Duration(seconds: 30);
+  /// How long the hidden WebView may take before the user is asked.
+  static const _challengeTimeout = Duration(seconds: 15);
 
   final CookieJar _jar = CookieJar();
   late final Dio _dio;
@@ -87,6 +90,19 @@ class Fetcher {
   /// Hosts that answered dio with a challenge. They would again: Cloudflare
   /// judges dio by its TLS fingerprint, not by cookies.
   final _webViewHosts = <String>{};
+
+  /// Shows [uri] in a visible WebView so the user can pass a check the hidden
+  /// one could not (an interactive Turnstile). Returns the page once it is no
+  /// longer a challenge, or null if the user gave up. Set by the UI.
+  Future<(String, Uri)?> Function(Uri uri)? onManualChallenge;
+
+  /// Hosts whose check the hidden WebView could not pass, until the user
+  /// passes one by hand. Their next fetch (다시 시도) shows the check at once
+  /// instead of waiting for the hidden WebView again.
+  final _manualHosts = <String>{};
+
+  /// The visible check in progress; there is only ever one on screen.
+  Future<(String, Uri)?>? _manual;
 
   /// Returns the response body, or throws [ScrapeException].
   Future<String> html(String url) async => (await fetch(url)).$1;
@@ -131,31 +147,46 @@ class Fetcher {
         _ => 'NETWORK',
       };
 
-  static bool looksLikeChallenge(int status, String body) =>
-      (status == 403 || status == 503 || status == 429) && isChallengePage(body);
-
-  /// Cloudflare's interstitial. Its `/cdn-cgi/challenge-platform/` script and
-  /// `_cf_chl_opt` only appear on challenge pages; normal pages may load other
-  /// `/cdn-cgi/` scripts, so those alone do not count.
-  static bool isChallengePage(String body) =>
-      body.contains('_cf_chl_opt') ||
-      body.contains('cf-chl') ||
-      body.contains('cf-please-wait') ||
-      body.contains('<title>Just a moment...</title>');
-
   /// Loads [uri] in a hidden WebView and returns the page once it is no
   /// longer a challenge. Cloudflare challenges dio by its TLS fingerprint, so
   /// a `cf_clearance` copied from the WebView does not help dio; the WebView
-  /// fetches the page itself, and later visits reuse its own cookies.
+  /// fetches the page itself, and later visits reuse its own cookies (all
+  /// WebViews share one cookie store, so a check passed by hand counts too).
+  ///
+  /// If the hidden WebView does not get past the check, the user is shown it
+  /// ([onManualChallenge]).
   Future<(String, Uri)> _viaWebView(Uri uri) async {
+    if (!_manualHosts.contains(uri.host)) {
+      final page = await _headless(uri);
+      if (page != null) return page;
+      _manualHosts.add(uri.host);
+    }
+    final ask = onManualChallenge;
+    if (ask == null) throw const ScrapeException('CHALLENGE_FAILED');
+    // Another request may be showing the check. Its result is another page,
+    // but its cookies may let this one through; if not, this one asks too.
+    for (var pending = _manual; pending != null; pending = _manual) {
+      if (await pending == null) throw const ScrapeException('CHALLENGE_FAILED'); // user gave up
+      final page = await _headless(uri);
+      if (page != null) return page;
+    }
+    final manual = _manual = ask(uri);
+    try {
+      final page = await manual ?? (throw const ScrapeException('CHALLENGE_FAILED'));
+      _manualHosts.remove(uri.host); // its cookies let the hidden WebView in
+      return page;
+    } finally {
+      _manual = null;
+    }
+  }
+
+  /// The page from a hidden WebView, or null if it was still a challenge
+  /// after [_challengeTimeout] or the WebView failed.
+  Future<(String, Uri)?> _headless(Uri uri) async {
     final view = HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri.uri(uri)),
       initialSettings: InAppWebViewSettings(
-        // DC serves other markup to mobile user agents (see kUserAgent). Other
-        // sites keep the WebView's own user agent: Turnstile compares the UA
-        // string with client hints and the JS engine, and a desktop string on
-        // Android WebView fails that check.
-        userAgent: _needsDesktopUa(uri) ? kUserAgent : null,
+        userAgent: webViewUserAgent(uri),
       ),
     );
     final deadline = DateTime.now().add(_challengeTimeout);
@@ -166,23 +197,35 @@ class Fetcher {
         final c = view.webViewController;
         if (c != null) {
           try {
-            if (!await c.isLoading()) {
-              final page = await c.getHtml();
-              final url = await c.getUrl();
-              if (page != null && url != null && url.scheme.startsWith('http') && !isChallengePage(page)) {
-                return (page, url.uriValue);
-              }
-            }
+            final page = await passedPage(c);
+            if (page != null) return page;
           } catch (_) {
             // Page mid-navigation (the challenge reloads it); try again.
           }
         }
-        if (DateTime.now().isAfter(deadline)) throw const ScrapeException('CHALLENGE_FAILED');
+        if (DateTime.now().isAfter(deadline)) return null;
       }
+    } catch (_) {
+      return null; // the visible WebView may still work
     } finally {
-      await view.dispose();
+      try {
+        await view.dispose();
+      } catch (_) {}
     }
   }
 
-  static bool _needsDesktopUa(Uri uri) => uri.host.endsWith('dcinside.com');
+  /// The page in [c] once it has loaded and is not a challenge, else null.
+  static Future<(String, Uri)?> passedPage(InAppWebViewController c) async {
+    if (await c.isLoading()) return null;
+    final page = await c.getHtml();
+    final url = await c.getUrl();
+    if (page == null || url == null || !url.scheme.startsWith('http') || isChallengePage(page)) return null;
+    return (page, url.uriValue);
+  }
+
+  /// DC serves other markup to mobile user agents (see kUserAgent). Other
+  /// sites keep the WebView's own user agent (null): Turnstile compares the
+  /// UA string with client hints and the JS engine, and a desktop string on
+  /// Android WebView fails that check.
+  static String? webViewUserAgent(Uri uri) => uri.host.endsWith('dcinside.com') ? kUserAgent : null;
 }

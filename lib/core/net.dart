@@ -37,3 +37,18 @@ String webProxied(String url, {String? referer}) {
     'referer': ?referer,
   }).toString();
 }
+
+/// Any bot check, on any site: a challenge page whatever its status, or a
+/// refusal (403, 429) whatever its markup. On Android such pages go to the
+/// WebView (`Fetcher`), in the Chrome preview to a real Chrome
+/// (`tool/cors_proxy.dart`).
+bool looksLikeChallenge(int status, String body) => status == 403 || status == 429 || isChallengePage(body);
+
+/// Cloudflare's interstitial. Its `/cdn-cgi/challenge-platform/` script and
+/// `_cf_chl_opt` only appear on challenge pages; normal pages may load other
+/// `/cdn-cgi/` scripts, so those alone do not count.
+bool isChallengePage(String body) =>
+    body.contains('_cf_chl_opt') ||
+    body.contains('cf-chl') ||
+    body.contains('cf-please-wait') ||
+    body.contains('<title>Just a moment...</title>');
