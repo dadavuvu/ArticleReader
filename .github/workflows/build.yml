@@ -1,98 +1,91 @@
 name: Build Android
+
 on:
   push:
     branches:
       - main
 
 permissions:
-  contents: write # Release 생성을 위해 쓰기 권한이 필요합니다.
+  contents: write
 
 jobs:
   build:
-    name: Build APK
     runs-on: ubuntu-latest
-    
-    # 커밋 메시지가 'Test' 또는 'Release'로 시작할 때만 작업 실행
+
+    # Only commits whose message starts with 'Build' or 'Release' produce a build.
     if: startsWith(github.event.head_commit.message, 'Build') || startsWith(github.event.head_commit.message, 'Release')
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v3
-        with:
-          ref: main
+        uses: actions/checkout@v4
 
-      - name: Setup java
-        uses: actions/setup-java@v3
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          distribution: "zulu"
+          distribution: zulu
           java-version: "21"
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          node-version: 22.x
+          channel: stable
+          cache: true
 
-      - name: Build Web and Capacitor Sync
-        run: |
-          npm ci
-          npm run build
-          npx cap sync android
-          if [ ! -d "./android" ]; then npx cap add android; fi
-          npx cap update
-          npx cap copy
-          if [ -d "./resources" ]; then 
-            npm install @capacitor/assets --save-dev
-            npx capacitor-assets generate --android
-          fi
-
-      - name: Extract Android signing key from env
-        run: |
-          echo "${{ secrets.RELEASE_KEYSTORE }}" > android/app/release.keystore.base64
-          base64 -d android/app/release.keystore.base64 > android/app/release.keystore
-
-      # 4. 커밋 메시지 파싱 (태그 및 릴리스 제목 결정)
-      - name: Parse Commit Message
+      - name: Parse commit message
         id: parse_msg
+        env:
+          # Passed through env, never interpolated into the script.
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          SUBJECT=$(echo "${{ github.event.head_commit.message }}" | head -n 1)
-          CLEAN_TAG=$(echo "$SUBJECT" | sed -E 's/^(Build|Release)//i' | xargs)
-          
-          # 태그가 없으면 현재 시간으로 대체
+          SUBJECT=$(printf '%s' "$COMMIT_MESSAGE" | head -n 1)
+          CLEAN_TAG=$(printf '%s' "$SUBJECT" | sed -E 's/^(Build|Release)//i' | xargs)
+
+          # No tag in the message: use the current time.
           if [ -z "$CLEAN_TAG" ]; then
             CLEAN_TAG="v$(date +'%Y.%m.%d-%H%M')"
           fi
 
           if [[ "$SUBJECT" =~ ^Release ]]; then
-            echo "IS_PRERELEASE=false" >> $GITHUB_OUTPUT
+            echo "IS_PRERELEASE=false" >> "$GITHUB_OUTPUT"
           else
-            echo "IS_PRERELEASE=true" >> $GITHUB_OUTPUT
+            echo "IS_PRERELEASE=true" >> "$GITHUB_OUTPUT"
           fi
-          
-          echo "TAG_NAME=$CLEAN_TAG" >> $GITHUB_OUTPUT
-          echo "RELEASE_TITLE=$SUBJECT" >> $GITHUB_OUTPUT
 
-      - name: Build Release APK
+          echo "TAG_NAME=$CLEAN_TAG" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_TITLE=$SUBJECT" >> "$GITHUB_OUTPUT"
+
+      - name: Analyze and test
         run: |
-          cd android
-          chmod +x gradlew
-          
-          VERSION_NAME="${{ steps.parse_msg.outputs.TAG_NAME }}"
-          VERSION_CODE=${{ github.run_number }}
-          
-          ./gradlew assembleRelease \
-            -Pandroid.injected.signing.store.file=$(pwd)/app/release.keystore \
-            -Pandroid.injected.signing.store.password="${{ secrets.RELEASE_KEYSTORE_PASSWORD }}" \
-            -Pandroid.injected.signing.key.alias="key0" \
-            -Pandroid.injected.signing.key.password="${{ secrets.RELEASE_KEYSTORE_PASSWORD }}" \
-            -PversionName="$VERSION_NAME" \
-            -PversionCode="$VERSION_CODE"
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test --exclude-tags live
 
-      # 5. GitHub Release 생성 및 서명된 APK 업로드
-      - name: Create Release and Upload
+      - name: Write signing config
+        env:
+          RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          printf '%s' "$RELEASE_KEYSTORE" | base64 -d > android/app/release.keystore
+          {
+            echo "storeFile=release.keystore"
+            echo "storePassword=$RELEASE_KEYSTORE_PASSWORD"
+            echo "keyAlias=key0"
+            echo "keyPassword=$RELEASE_KEYSTORE_PASSWORD"
+          } > android/key.properties
+
+      - name: Build release APK
+        env:
+          TAG_NAME: ${{ steps.parse_msg.outputs.TAG_NAME }}
+        run: |
+          flutter pub get
+          flutter build apk --release \
+            --build-name="${TAG_NAME#v}" \
+            --build-number="${{ github.run_number }}"
+
+      - name: Create release and upload
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            android/app/build/outputs/apk/release/app-release.apk
+          files: build/app/outputs/flutter-apk/app-release.apk
           tag_name: ${{ steps.parse_msg.outputs.TAG_NAME }}
           name: ${{ steps.parse_msg.outputs.RELEASE_TITLE }}
           prerelease: ${{ steps.parse_msg.outputs.IS_PRERELEASE }}

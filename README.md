@@ -5,7 +5,14 @@
 ## Support
 - DCInside
 - Arcalive
+# Development
+Flutter app (Android), tuned for e-ink screens: no animations, high contrast, fixed pages.
+- `flutter pub get` then `flutter run`
+- `lib/core`: fetching (dio, Cloudflare WebView fallback), site parsers, pagination, storage, backup
+- `lib/ui`: screens
+- `legacy/`: the previous Capacitor/Lit app, kept for reference only
+
 # TODO
 - More Support (ex. Postype, Ruliweb)
-# Support
+# ETC
 조승TV

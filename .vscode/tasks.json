@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      // Local CORS proxy the Chrome preview sends site requests through.
+      "label": "cors-proxy",
+      "type": "shell",
+      "command": "dart run tool/cors_proxy.dart",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "cors-proxy",
+        "pattern": { "regexp": "^ERR (.*)$", "message": 1 },
+        "background": {
+          "activesBegin": "^Building package executable",
+          "beginsPattern": ".",
+          "endsPattern": "CORS proxy listening"
+        }
+      }
+    }
+  ]
+}

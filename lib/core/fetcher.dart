@@ -1,0 +1,188 @@
+import 'dart:io' as io;
+
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+import 'models.dart';
+import 'net.dart';
+
+export 'net.dart' show kUserAgent;
+
+/// Cookie handling that never fails a request. dio_cookie_manager rejects the
+/// whole response when one Set-Cookie is malformed, and DCInside sends
+/// `Expires=0`, which made every DC request fail.
+class SafeCookies extends Interceptor {
+  SafeCookies(this._jar);
+  final CookieJar _jar;
+
+  @override
+  Future<void> onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
+    try {
+      final cookies = await _jar.loadForRequest(options.uri);
+      if (cookies.isNotEmpty) {
+        options.headers['Cookie'] = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+      }
+    } catch (_) {
+      // Request goes out without cookies.
+    }
+    handler.next(options);
+  }
+
+  @override
+  Future<void> onResponse(Response response, ResponseInterceptorHandler handler) async {
+    final values = response.headers['set-cookie'] ?? const <String>[];
+    final cookies = <io.Cookie>[];
+    for (final v in values) {
+      try {
+        cookies.add(io.Cookie.fromSetCookieValue(v));
+      } catch (_) {
+        // Skip the malformed cookie, keep the rest.
+      }
+    }
+    if (cookies.isNotEmpty) {
+      try {
+        await _jar.saveFromResponse(response.requestOptions.uri, cookies);
+      } catch (_) {}
+    }
+    handler.next(response);
+  }
+}
+
+/// Single place that downloads HTML. Plain dio request first; if the answer
+/// is a Cloudflare challenge, the page is loaded in a hidden WebView instead,
+/// and that host stays on the WebView for the rest of the session.
+///
+/// In the Chrome preview ([kWeb]) requests go through `tool/cors_proxy.dart`
+/// because the browser blocks cross-site reads, and there is no WebView to
+/// solve a challenge.
+class Fetcher {
+  Fetcher._() {
+    _dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 15),
+      responseType: ResponseType.plain,
+      validateStatus: (_) => true,
+      // The browser forbids these headers, and custom ones would force a CORS
+      // preflight; the preview proxy sets them upstream instead.
+      headers: kWeb
+          ? null
+          : {
+              'User-Agent': kUserAgent,
+              'Accept': 'text/html,application/xhtml+xml',
+              'Accept-Language': 'ko-KR,ko;q=0.9',
+            },
+    ))
+      ..interceptors.add(SafeCookies(_jar));
+  }
+
+  static final Fetcher instance = Fetcher._();
+
+  static const _attempts = 3;
+  static const _challengeTimeout = Duration(seconds: 30);
+
+  final CookieJar _jar = CookieJar();
+  late final Dio _dio;
+
+  /// Hosts that answered dio with a challenge. They would again: Cloudflare
+  /// judges dio by its TLS fingerprint, not by cookies.
+  final _webViewHosts = <String>{};
+
+  /// Returns the response body, or throws [ScrapeException].
+  Future<String> html(String url) async => (await fetch(url)).$1;
+
+  /// Like [html], and also returns the final URI after redirects.
+  Future<(String, Uri)> fetch(String url) async {
+    final uri = Uri.parse(url);
+    if (!kWeb && _webViewHosts.contains(uri.host)) return _viaWebView(uri);
+    for (var attempt = 1;; attempt++) {
+      try {
+        final res = await _dio.getUri<String>(kWeb ? Uri.parse(webProxied(url)) : uri);
+        final status = res.statusCode ?? 0;
+        final body = res.data ?? '';
+        if (looksLikeChallenge(status, body)) {
+          if (kWeb) throw const ScrapeException('CHALLENGE_FAILED');
+          _webViewHosts.add(uri.host);
+          return await _viaWebView(uri);
+        }
+        if (status == 404) throw const ScrapeException('HTTP_404');
+        if (status >= 500 && attempt < _attempts) {
+          await _backoff(attempt);
+          continue;
+        }
+        if (status < 200 || status >= 300) throw ScrapeException('HTTP_$status');
+        final finalUrl = res.headers.value(kFinalUrlHeader);
+        return (body, kWeb && finalUrl != null ? Uri.parse(finalUrl) : res.realUri);
+      } on DioException catch (e) {
+        if (kWeb && e.type == DioExceptionType.connectionError) throw const ScrapeException('WEB_PROXY_DOWN');
+        if (attempt >= _attempts) throw ScrapeException(_codeOf(e), '${e.error ?? e.message}');
+        await _backoff(attempt);
+      }
+    }
+  }
+
+  static Future<void> _backoff(int attempt) => Future.delayed(Duration(milliseconds: 500 * attempt));
+
+  static String _codeOf(DioException e) => switch (e.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.receiveTimeout ||
+        DioExceptionType.sendTimeout =>
+          'TIMEOUT',
+        _ => 'NETWORK',
+      };
+
+  static bool looksLikeChallenge(int status, String body) =>
+      (status == 403 || status == 503 || status == 429) && isChallengePage(body);
+
+  /// Cloudflare's interstitial. Its `/cdn-cgi/challenge-platform/` script and
+  /// `_cf_chl_opt` only appear on challenge pages; normal pages may load other
+  /// `/cdn-cgi/` scripts, so those alone do not count.
+  static bool isChallengePage(String body) =>
+      body.contains('_cf_chl_opt') ||
+      body.contains('cf-chl') ||
+      body.contains('cf-please-wait') ||
+      body.contains('<title>Just a moment...</title>');
+
+  /// Loads [uri] in a hidden WebView and returns the page once it is no
+  /// longer a challenge. Cloudflare challenges dio by its TLS fingerprint, so
+  /// a `cf_clearance` copied from the WebView does not help dio; the WebView
+  /// fetches the page itself, and later visits reuse its own cookies.
+  Future<(String, Uri)> _viaWebView(Uri uri) async {
+    final view = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri.uri(uri)),
+      initialSettings: InAppWebViewSettings(
+        // DC serves other markup to mobile user agents (see kUserAgent). Other
+        // sites keep the WebView's own user agent: Turnstile compares the UA
+        // string with client hints and the JS engine, and a desktop string on
+        // Android WebView fails that check.
+        userAgent: _needsDesktopUa(uri) ? kUserAgent : null,
+      ),
+    );
+    final deadline = DateTime.now().add(_challengeTimeout);
+    try {
+      await view.run();
+      while (true) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        final c = view.webViewController;
+        if (c != null) {
+          try {
+            if (!await c.isLoading()) {
+              final page = await c.getHtml();
+              final url = await c.getUrl();
+              if (page != null && url != null && url.scheme.startsWith('http') && !isChallengePage(page)) {
+                return (page, url.uriValue);
+              }
+            }
+          } catch (_) {
+            // Page mid-navigation (the challenge reloads it); try again.
+          }
+        }
+        if (DateTime.now().isAfter(deadline)) throw const ScrapeException('CHALLENGE_FAILED');
+      }
+    } finally {
+      await view.dispose();
+    }
+  }
+
+  static bool _needsDesktopUa(Uri uri) => uri.host.endsWith('dcinside.com');
+}

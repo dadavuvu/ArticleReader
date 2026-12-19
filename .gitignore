@@ -12,3 +12,15 @@ Thumbs.db
 # Node modules and output
 node_modules
 dist
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins-dependencies
+build/
+.packages
+.pub-cache/
+.pub/
+*.iml
+.idea/
+legacy/node_modules/
+legacy/dist/

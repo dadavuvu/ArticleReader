@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // Android device or emulator. Debug builds install as app.articlereader.debug,
+      // beside the release app.
+      "name": "Android",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart"
+    },
+    {
+      // UI preview in Chrome. Starts tool/cors_proxy.dart first: the browser
+      // blocks cross-site reads, so site requests go through that local proxy.
+      // Arca Live still answers with a Cloudflare challenge, and imported TXT
+      // files last only until reload.
+      "name": "Chrome Preview",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "deviceId": "chrome",
+      "preLaunchTask": "cors-proxy"
+    }
+  ]
+}
