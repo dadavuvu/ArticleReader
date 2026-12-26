@@ -124,7 +124,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('reader shows the title box once, closes it on tap, and follows the page style', (tester) async {
+  testWidgets('reader shows the title box once, turns pages under it, and follows the page style', (tester) async {
     await boot(tester);
     await tester.runAsync(() async {
       await Store.instance.writeText('t2', List.filled(400, '가나다 라마바').join('\n'));
@@ -144,10 +144,13 @@ void main() {
     await settle();
     // Title on page 1 plus the box over it.
     expect(find.text('제목 상자'), findsNWidgets(2));
+    expect(tester.getBottomLeft(find.text('제목 상자').last).dy, lessThan(60), reason: 'the box is at the top');
     await tester.tapAt(const Offset(700, 300));
     await tester.pump();
-    expect(find.text('제목 상자'), findsOneWidget, reason: 'tap closes the box and does not turn');
-    expect(find.text('1 / '), findsNothing);
+    expect(find.text('제목 상자'), findsOneWidget, reason: 'the tap turns past page 1 and the box stays');
+    expect(find.textContaining('2 / '), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(find.text('제목 상자'), findsNothing, reason: 'the box closes by itself');
 
     double lineGap() {
       final lines = tester.widgetList<Text>(find.textContaining('가나다')).toList();
@@ -158,8 +161,6 @@ void main() {
     lineSpacing.value = 2.2;
     await tester.pumpWidget(MaterialApp(theme: Eink.theme(dark: false), home: const ReaderScreen(site: Site.text, id: 't2')));
     await settle();
-    await tester.tapAt(const Offset(10, 300)); // closes the box of the reopened article
-    await tester.pump();
     expect(lineGap(), greaterThan(before * 1.3));
     lineSpacing.value = 1.6;
     await tester.pumpWidget(const SizedBox());

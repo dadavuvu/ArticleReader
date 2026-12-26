@@ -37,8 +37,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   /// in one frame each (legacy #page-indicator), never fading.
   static const _indicatorTime = Duration(milliseconds: 1500);
 
-  /// How long the title box stays after an article opens, unless tapped.
-  static const _titleTime = Duration(milliseconds: 2500);
+  /// How long the title box stays after an article opens. Taps do not close it.
+  static const _titleTime = Duration(milliseconds: 1500);
 
   Article? _article;
   String? _error;
@@ -244,13 +244,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapUp: (d) {
-          // The first tap only closes the title box.
-          if (_showTitle) return _hideTitle();
-          _turn(d.localPosition.dx < c.maxWidth / 2 ? -1 : 1);
-        },
+        onTapUp: (d) => _turn(d.localPosition.dx < c.maxWidth / 2 ? -1 : 1),
         onLongPressStart: (d) {
-          _hideTitle();
           final delta = d.localPosition.dx < c.maxWidth / 2 ? -1 : 1;
           _hold?.cancel();
           _turn(delta);
@@ -266,7 +261,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               child: _pageBody(_pages[_page], key),
             ),
           ),
-          if (_showTitle) Center(child: _titleBox(c.maxWidth)),
+          if (_showTitle) Positioned(left: 0, right: 0, top: 8, child: Center(child: _titleBox(c.maxWidth))),
           if (_showIndicator)
             Positioned(
               left: 0,
@@ -295,27 +290,37 @@ class _ReaderScreenState extends State<ReaderScreen> {
         color: Theme.of(context).colorScheme.onSurface,
       ));
 
-  /// Title and author of the article, boxed in the middle of the page. It
-  /// appears and disappears in one frame.
+  /// Title and author of the article on one line, boxed at the top of the
+  /// page. It appears and disappears in one frame.
   Widget _titleBox(double width) {
     final article = _article!;
     final cs = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final boxWidth = (width - 48).clamp(0.0, 560.0);
     return Container(
-      constraints: BoxConstraints(maxWidth: (width - 48).clamp(0, 560)),
-      padding: const EdgeInsets.all(24),
+      constraints: BoxConstraints(maxWidth: boxWidth),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
         color: cs.surface,
         border: Border.all(color: cs.outline, width: 1.5),
         borderRadius: BorderRadius.circular(Eink.radiusLarge),
       ),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(article.title,
-            textAlign: TextAlign.center,
-            style: text.titleLarge?.copyWith(fontFamily: Eink.readingFont, fontWeight: FontWeight.w700)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(
+          child: Text(article.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.titleSmall?.copyWith(fontFamily: Eink.readingFont, fontWeight: FontWeight.w700)),
+        ),
         if (article.author.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(article.author, textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+          const SizedBox(width: 12),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: boxWidth * 0.3),
+            child: Text(article.author,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+          ),
         ],
       ]),
     );
