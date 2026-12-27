@@ -7,10 +7,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/backup.dart';
 import '../core/store.dart';
 import '../core/updater.dart';
+import 'appearance_screen.dart';
 import 'nav_bar.dart';
 import 'theme.dart';
 
-/// Theme, update channel, update check and backup. Opened from the home
+/// Theme, zoom, reader style, update channel, update check and backup. Opened from the home
 /// screen's top bar.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.onDataChanged});
@@ -38,7 +39,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: StillScroll(
                 child: Column(
                   children: [
-                    _row(
+                    SettingRow(
                       '테마',
                       trailing: Segmented<bool>(
                         options: const {false: '라이트', true: '다크'},
@@ -49,25 +50,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         },
                       ),
                     ),
-                    _row('화면 배율', subtitle: '아이콘, 버튼, 글자 전체', trailing: _stepper(uiScale, NumSetting.uiScale)),
-                    _section('본문 스타일'),
-                    _row('글자 크기', trailing: _stepper(textScale, NumSetting.textScale)),
-                    _row('줄 간격', subtitle: '글자 크기의 배수', trailing: _stepper(lineSpacing, NumSetting.lineSpacing, percent: false)),
-                    _row('여백', subtitle: '페이지 가장자리', trailing: _stepper(readerMargin, NumSetting.margin)),
-                    _row(
-                      '글꼴',
-                      trailing: Segmented<bool>(
-                        options: const {false: '바탕', true: '돋움'},
-                        value: sansReading.value,
-                        onChanged: (sans) async {
-                          sansReading.value = sans;
-                          await store.setSansReading(sans);
-                          setState(() {});
-                        },
-                      ),
+                    SettingRow('화면 배율', subtitle: '아이콘, 버튼, 글자 전체', trailing: SettingStepper(uiScale, NumSetting.uiScale, () => setState(() {}))),
+                    SettingRow(
+                      '본문 스타일',
+                      subtitle: '글자 크기, 글꼴, 간격, 여백',
+                      icon: Icons.text_fields,
+                      onTap: () => pushPlain<void>(context, const AppearanceScreen()),
                     ),
                     _section('기타'),
-                    _row(
+                    SettingRow(
                       '업데이트 채널',
                       subtitle: '테스트 채널은 미리 보기 빌드를 받습니다.',
                       trailing: Segmented<bool>(
@@ -79,13 +70,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         },
                       ),
                     ),
-                    _row('업데이트 확인', icon: Icons.system_update_alt, onTap: () => showPlain<void>(context, (_) => const UpdateDialog())),
-                    _row(
+                    SettingRow('업데이트 확인', icon: Icons.system_update_alt, onTap: () => showPlain<void>(context, (_) => const UpdateDialog())),
+                    SettingRow(
                       '백업 / 복원',
                       icon: Icons.save,
                       onTap: () async {
                         final restored = await showPlain<bool>(context, (_) => const _BackupDialog());
-                        if (restored == true) widget.onDataChanged?.call();
+                        if (restored != true) return;
+                        loadSettings();
+                        widget.onDataChanged?.call();
+                        if (mounted) setState(() {});
                       },
                     ),
                   ],
@@ -99,32 +93,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// [-] 100% [+], in the setting's steps. Applied at once; the setting is
-  /// saved and the notifier redraws the app (or the next reader page).
-  Widget _stepper(ValueNotifier<double> value, NumSetting setting, {bool percent = true}) {
-    void change(double delta) {
-      final next = setting.snap(value.value + delta);
-      if (next == value.value) return;
-      value.value = next;
-      Store.instance.setNumber(setting, next);
-      setState(() {});
-    }
-
-    final v = value.value;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        PlainIconButton(Icons.remove, '줄이기', v > setting.min ? () => change(-setting.step) : null),
-        SizedBox(
-          width: 56,
-          child: Text(percent ? '${(v * 100).round()}%' : v.toStringAsFixed(1),
-              textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall),
-        ),
-        PlainIconButton(Icons.add, '키우기', v < setting.max ? () => change(setting.step) : null),
-      ],
-    );
-  }
-
   Widget _section(String title) => Container(
         alignment: Alignment.bottomLeft,
         padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
@@ -132,37 +100,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Text(title,
             style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
       );
-
-  Widget _row(String title, {String? subtitle, Widget? trailing, IconData? icon, VoidCallback? onTap}) {
-    final text = Theme.of(context).textTheme;
-    final cs = Theme.of(context).colorScheme;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 72),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(border: Border(bottom: Eink.hairline(context))),
-        child: Row(
-          children: [
-            if (icon != null) ...[Icon(icon, color: cs.onSurface), const SizedBox(width: 16)],
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: text.bodyLarge),
-                  if (subtitle != null) Text(subtitle, style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                ],
-              ),
-            ),
-            ?trailing,
-            if (onTap != null) Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// Checks for a new version once at launch, quietly: the dialog opens only

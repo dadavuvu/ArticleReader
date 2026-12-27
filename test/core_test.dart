@@ -254,6 +254,15 @@ void main() {
         expect(isChallengePage(fixture(f)), isFalse, reason: f);
       }
     });
+
+    test('a Turnstile widget inside a normal page is not a challenge', () {
+      final page = fixture('arca_article.html').replaceFirst(
+          '</body>',
+          '<div class="cf-turnstile"><input type="hidden" name="cf-turnstile-response" '
+              'id="cf-chl-widget-ab12c_response"></div></body>');
+      expect(page, contains('cf-chl-widget'));
+      expect(isChallengePage(page), isFalse);
+    });
   });
 
   group('storage and backup', () {
@@ -313,13 +322,17 @@ void main() {
       expect(s.number(NumSetting.textScale), 1.0);
       expect(s.number(NumSetting.lineSpacing), 1.6);
       await s.setNumber(NumSetting.textScale, 1.23);
-      expect(s.number(NumSetting.textScale), 1.2);
+      expect(s.number(NumSetting.textScale), 1.25);
       await s.setNumber(NumSetting.textScale, 0.1);
       expect(s.number(NumSetting.textScale), 0.5);
       await s.setNumber(NumSetting.uiScale, 9);
       expect(s.number(NumSetting.uiScale), 1.5);
-      await s.setNumber(NumSetting.margin, 1.3);
+      await s.setNumber(NumSetting.margin, 1.26);
       expect(s.number(NumSetting.margin), 1.25);
+      expect(s.number(NumSetting.letterSpacing), 0);
+      await s.setNumber(NumSetting.letterSpacing, -0.03);
+      expect(s.number(NumSetting.letterSpacing), -0.03);
+      expect(NumSetting.lineSpacing.snap(9), 3.0);
       // Steps from the minimum compare equal however they are reached.
       expect(NumSetting.lineSpacing.snap(1.2 + 0.1 + 0.1 + 0.1), 1.5);
       await s.setNumber(NumSetting.lineSpacing, 1.8);
@@ -328,6 +341,20 @@ void main() {
       expect(s.exportRaw().keys,
           containsAll([Store.kTextScale, Store.kUiScale, Store.kLineSpacing, Store.kMargin, Store.kReadingFont]),
           reason: 'backed up');
+    });
+
+    test('vertical margin follows the old single margin until either is changed', () async {
+      SharedPreferences.setMockInitialValues({Store.kMargin: '1.75'});
+      await Store.init();
+      final s = Store.instance;
+      expect(s.number(NumSetting.marginV), 1.75);
+      await s.setNumber(NumSetting.margin, 0.5);
+      expect(s.number(NumSetting.marginV), 1.75);
+      await s.setBoldReading(true);
+      await s.resetReading();
+      expect(s.number(NumSetting.margin), 1.0);
+      expect(s.number(NumSetting.marginV), 1.0);
+      expect(s.boldReading, isFalse);
     });
 
     test('visited key matches legacy URL format', () async {

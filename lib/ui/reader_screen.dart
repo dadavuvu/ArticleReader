@@ -10,10 +10,8 @@ import '../core/paginator.dart';
 import '../core/sites.dart';
 import '../core/store.dart';
 import 'nav_bar.dart';
+import 'page_style.dart';
 import 'theme.dart';
-
-/// Everything pages depend on; a change repaginates.
-typedef _LayoutKey = ({double w, double h, double font, double lineHeight, bool sans});
 
 /// Book-style reader: the article is split into fixed pages of whole lines.
 /// Tap the left half for the previous page, the right half for the next one;
@@ -45,7 +43,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   var _loadGeneration = 0;
 
   List<List<PageItem>> _pages = const [];
-  _LayoutKey? _layoutKey;
+
+  /// The style [_pages] were made for; any change repaginates.
+  PageStyle? _layoutKey;
   var _page = 0;
   var _paginating = false;
 
@@ -127,21 +127,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
-  Future<void> _paginate(_LayoutKey key) async {
+  Future<void> _paginate(PageStyle key) async {
     if (_paginating) return;
     final article = _article!;
-    final (:w, :h, :font, :lineHeight, :sans) = key;
     _paginating = true;
     final previousRatio = _pages.length > 1 ? _page / (_pages.length - 1) : null;
     final pages = await Paginator(
-      width: w,
-      lineHeight: lineHeight,
-      linesPerPage: (h / lineHeight).floor().clamp(1, 1000),
-      textStyle: _bodyStyle(font, sans),
+      width: key.width,
+      lineHeight: key.lineHeight,
+      linesPerPage: (key.height / key.lineHeight).floor().clamp(1, 1000),
+      textStyle: key.body(context),
       linkStyle: _linkFace,
       // For TXT files this is the file name.
       title: article.title,
-      titleStyle: _titleFace(font, lineHeight),
+      titleStyle: key.title,
     ).paginate(article.blocks);
     _paginating = false;
     if (!mounted || _article != article) return;
@@ -218,21 +217,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (_article == null) return const Message('불러오는 중...');
 
     return LayoutBuilder(builder: (context, c) {
-      // Book margins: wide sides, a deeper foot that also holds the page
-      // number. Proportional, so phones and large e-ink panels both look set.
-      // 여백 scales them; the foot never gets too short for the page number.
-      final m = readerMargin.value;
-      final side = ((c.maxWidth * 0.09).clamp(24.0, 72.0) * m).roundToDouble();
-      final top = ((c.maxHeight * 0.05).clamp(24.0, 64.0) * m).roundToDouble();
-      final foot = ((c.maxHeight * 0.06).clamp(32.0, 72.0) * m).clamp(32.0, double.infinity).roundToDouble();
-      final pad = EdgeInsets.fromLTRB(side, top, side, foot);
-      final w = c.maxWidth - pad.horizontal;
-      final h = c.maxHeight - pad.vertical;
-      // Text size 1.0: the font of 30 lines per screen height at the legacy
-      // spacing (1.55). 줄 간격 then sets the line height from the font.
-      final font = (MediaQuery.sizeOf(context).height / 30 / 1.55 * textScale.value).floorToDouble();
-      final lineHeight = (font * lineSpacing.value).floorToDouble();
-      final _LayoutKey key = (w: w, h: h, font: font, lineHeight: lineHeight, sans: sansReading.value);
+      final key = PageStyle.current(c.biggest, MediaQuery.sizeOf(context).height);
       if (_layoutKey != key) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _layoutKey != key) _paginate(key);
@@ -255,7 +240,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         onLongPressCancel: () => _hold?.cancel(),
         child: Stack(children: [
           Padding(
-            padding: pad,
+            padding: key.padding,
             child: Align(
               alignment: Alignment.topLeft,
               child: _pageBody(_pages[_page], key),
@@ -267,7 +252,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               left: 0,
               right: 0,
               bottom: 0,
-              height: pad.bottom,
+              height: key.padding.bottom,
               child: Center(
                 child: Text('${_page + 1} / ${_pages.length}',
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(fontFamily: Eink.uiFont)),
@@ -277,18 +262,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
       );
     });
   }
-
-  /// The exact style lines are drawn with, also given to the [Paginator].
-  /// Text widgets merge in the Scaffold's DefaultTextStyle (bodyMedium, which
-  /// has letter spacing), so measuring a bare style would overfill lines and
-  /// clip their last character. This State's context is above the Scaffold,
-  /// hence the theme lookup instead of DefaultTextStyle.of.
-  TextStyle _bodyStyle(double font, bool sans) => Theme.of(context).textTheme.bodyMedium!.merge(TextStyle(
-        fontSize: font,
-        fontFamily: sans ? Eink.uiFont : Eink.readingFont,
-        letterSpacing: 0,
-        color: Theme.of(context).colorScheme.onSurface,
-      ));
 
   /// Title and author of the article on one line, boxed at the top of the
   /// page. It appears and disappears in one frame.
@@ -326,14 +299,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  Widget _pageBody(List<PageItem> items, _LayoutKey key) {
+  Widget _pageBody(List<PageItem> items, PageStyle key) {
     _disposeRecognizers();
-    final (:font, :lineHeight, :sans, w: _, h: _) = key;
+    final lineHeight = key.lineHeight;
     final cs = Theme.of(context).colorScheme;
     final visited = Store.instance.visited;
-    final style = _bodyStyle(font, sans);
-    final strut = StrutStyle(
-        fontSize: font, height: lineHeight / font, forceStrutHeight: true, fontFamily: sans ? Eink.uiFont : Eink.readingFont);
+    final style = key.body(context);
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       for (final item in items)
@@ -342,14 +313,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
               height: lineHeight,
               width: double.infinity,
               child: Text.rich(
-                TextSpan(style: heading ? style.merge(_titleFace(font, lineHeight)) : style, children: [
+                TextSpan(style: heading ? style.merge(key.title) : style, children: [
                   for (final r in runs)
                     if (r.href == null)
                       TextSpan(text: r.text)
                     else
                       _linkSpan(r, visited, cs),
                 ]),
-                strutStyle: strut,
+                strutStyle: key.strut,
                 // The Paginator measures unscaled; pages are fixed by design.
                 textScaler: TextScaler.noScaling,
                 maxLines: 1,
@@ -382,11 +353,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
   /// Links as in the legacy app: Dotum bold, underlined. Paginated with this
   /// face, so visited links (normal weight) are never wider than measured.
   static const _linkFace = TextStyle(fontFamily: Eink.uiFont, fontWeight: FontWeight.w700);
-
-  /// Title on page 1: the body face, a step larger. It must stay within the
-  /// line height, since each title line takes one line slot.
-  static TextStyle _titleFace(double font, double lineHeight) =>
-      TextStyle(fontSize: (font * 1.3).clamp(font, lineHeight).floorToDouble(), height: 1);
 
   TextSpan _linkSpan(Run run, Set<String> visited, ColorScheme cs) {
     final recognizer = TapGestureRecognizer()..onTap = () => _openLink(run.href!);

@@ -11,13 +11,7 @@ import 'ui/theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Store.init();
-  darkMode.value = Store.instance.dark;
-  final store = Store.instance;
-  uiScale.value = store.number(NumSetting.uiScale);
-  textScale.value = store.number(NumSetting.textScale);
-  lineSpacing.value = store.number(NumSetting.lineSpacing);
-  readerMargin.value = store.number(NumSetting.margin);
-  sansReading.value = store.sansReading;
+  loadSettings();
   // Android only; the Chrome preview has no system bars.
   if (!kIsWeb) await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   runApp(const ArticleReaderApp());

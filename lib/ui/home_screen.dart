@@ -21,12 +21,17 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const _columns = 3;
   static const _rows = 3;
-  static const _perPage = _columns * _rows;
+
+  /// Smallest height of a row in the list view; rows stretch to fill the page.
+  static const _rowHeight = 72.0;
 
   final _idCtrl = TextEditingController();
   final _noCtrl = TextEditingController();
   var _goSite = Site.dc;
-  var _page = 0;
+
+  /// Index of an item on the current page. An index, not a page number, so
+  /// the place is kept when the view or the page size changes.
+  var _first = 0;
   var _selecting = false;
   final _selected = <String>{};
   String? _status;
@@ -74,7 +79,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await pushPlain<void>(context, SettingsScreen(onDataChanged: () {
       _selected.clear();
       _selecting = false;
-      _page = 0;
+      _first = 0;
     }));
     // Theme or restored data may have changed.
     if (mounted) setState(() {});
@@ -141,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (ok != true) return;
     final bookmarks = Store.instance.bookmarks;
     await _deleteKeys({for (final i in Store.instance.recent) if (!bookmarks.contains(i.key)) i.key});
-    setState(() => _page = 0);
+    setState(() => _first = 0);
   }
 
   @override
@@ -149,9 +154,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final store = Store.instance;
     final bookmarks = store.bookmarks;
     final items = _items(bookmarks);
-    final pages = (items.length / _perPage).ceil().clamp(1, 1 << 20);
-    if (_page >= pages) _page = pages - 1;
-    final shown = items.skip(_page * _perPage).take(_perPage).toList();
+    final list = store.homeList;
+    if (_first >= items.length) _first = items.isEmpty ? 0 : items.length - 1;
 
     return Scaffold(
       key: Eink.themeKey(context),
@@ -159,6 +163,10 @@ class _HomeScreenState extends State<HomeScreen> {
         bottom: false,
         child: Column(children: [
           TopBar(title: 'ArticleReader', actions: [
+            PlainIconButton(list ? Icons.window : Icons.view_list, list ? '표지로 보기' : '목록으로 보기', () async {
+              await store.setHomeList(!list);
+              if (mounted) setState(() {});
+            }),
             PlainIconButton(Icons.note_add, 'TXT 가져오기', _importText),
             PlainIconButton(Icons.checklist, _selecting ? '선택 끝' : '선택', () => setState(() {
               _selecting = !_selecting;
@@ -174,11 +182,28 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Align(alignment: Alignment.centerLeft, child: Text(_status!, style: Theme.of(context).textTheme.bodyMedium)),
             ),
-          Expanded(child: _grid(shown, bookmarks)),
-          Pager(
-            label: '${_page + 1} / $pages',
-            onPrev: _page > 0 ? () => setState(() => _page--) : null,
-            onNext: _page < pages - 1 ? () => setState(() => _page++) : null,
+          Expanded(
+            child: LayoutBuilder(builder: (context, c) {
+              final rows = list ? ((c.maxHeight - Pager.height) / _rowHeight).floor().clamp(1, 100) : _rows;
+              final perPage = list ? rows : _columns * _rows;
+              final pages = (items.length / perPage).ceil().clamp(1, 1 << 20);
+              final page = _first ~/ perPage;
+              final shown = items.skip(page * perPage).take(perPage).toList();
+              return Column(children: [
+                Expanded(
+                  child: shown.isEmpty
+                      ? const Message('최근 본 글이 없습니다.', icon: Icons.auto_stories)
+                      : list
+                          ? _list(shown, rows, bookmarks)
+                          : _grid(shown, bookmarks),
+                ),
+                Pager(
+                  label: '${page + 1} / $pages',
+                  onPrev: page > 0 ? () => setState(() => _first = (page - 1) * perPage) : null,
+                  onNext: page < pages - 1 ? () => setState(() => _first = (page + 1) * perPage) : null,
+                ),
+              ]);
+            }),
           ),
           NavBar(onRefresh: () => setState(() {})),
         ]),
@@ -232,7 +257,6 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 
   Widget _grid(List<Item> shown, Set<String> bookmarks) {
-    if (shown.isEmpty) return const Message('최근 본 글이 없습니다.', icon: Icons.auto_stories);
     return LayoutBuilder(builder: (context, c) {
       const gap = 12.0;
       final cellW = (c.maxWidth - gap * (_columns + 1)) / _columns;
@@ -260,22 +284,100 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Widget _list(List<Item> shown, int rows, Set<String> bookmarks) => Column(children: [
+        for (var r = 0; r < rows; r++)
+          Expanded(child: r < shown.length ? _row(shown[r], bookmarks) : const SizedBox.expand()),
+      ]);
+
+  void _tap(Item item) {
+    if (_selecting) {
+      setState(() => _selected.contains(item.key) ? _selected.remove(item.key) : _selected.add(item.key));
+    } else {
+      _open(item);
+    }
+  }
+
+  /// Legacy site badge: small outlined box on the surface colour.
+  Widget _badge(Item item) {
+    final cs = Theme.of(context).colorScheme;
+    final site = switch (item.site) { Site.dc => 'DC', Site.arca => 'Arca', Site.text => 'TXT' };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(color: cs.surface, border: Border.all(color: cs.onSurface), borderRadius: BorderRadius.circular(3)),
+      child: Text(item.isList ? '$site 목록' : site,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w700)),
+    );
+  }
+
+  /// Delete or rename, and bookmark; while selecting, the selection mark.
+  /// [background] draws discs behind the icons, for use over a cover.
+  Widget _actions(Item item, bool marked, {required bool background}) {
+    final picked = _selected.contains(item.key);
+    if (_selecting) {
+      return PlainIconButton(picked ? Icons.check : Icons.circle_outlined, '선택', null,
+          selected: picked, background: background, compact: true);
+    }
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (!marked) PlainIconButton(Icons.close, '삭제', () => _deleteKeys({item.key}), background: background, compact: true),
+      if (marked) PlainIconButton(Icons.edit, '이름 바꾸기', () => _rename(item), background: background, compact: true),
+      // Filled star either way; bookmarked inverts the disc.
+      PlainIconButton(Icons.star, '즐겨찾기', () async {
+        await Store.instance.toggleBookmark(item.key);
+        setState(() {});
+      }, selected: marked, background: background, compact: true),
+    ]);
+  }
+
+  /// One item of the list view: badge and name, with the board and author
+  /// under it. No cover, so more items fit and nothing has to load.
+  Widget _row(Item item, Set<String> bookmarks) {
+    final cs = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final detail = [
+      if (item.site != Site.text) item.id,
+      if (item.author.isNotEmpty) item.author,
+    ].join('  ·  ');
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _tap(item),
+      child: Container(
+        padding: const EdgeInsets.only(left: 16, right: 8),
+        decoration: BoxDecoration(
+          color: _selected.contains(item.key) ? cs.surfaceContainerHighest : null,
+          border: Border(bottom: Eink.hairline(context)),
+        ),
+        child: Row(children: [
+          Expanded(
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(Store.instance.displayName(item),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Row(children: [
+                _badge(item),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(detail,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                ),
+              ]),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          _actions(item, bookmarks.contains(item.key), background: false),
+        ]),
+      ),
+    );
+  }
+
   Widget _card(Item item, Set<String> bookmarks) {
     final cs = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final marked = bookmarks.contains(item.key);
     final picked = _selected.contains(item.key);
-    final badge = switch (item.site) { Site.dc => 'DC', Site.arca => 'Arca', Site.text => 'TXT' };
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () {
-        if (_selecting) {
-          setState(() => picked ? _selected.remove(item.key) : _selected.add(item.key));
-        } else {
-          _open(item);
-        }
-      },
+      onTap: () => _tap(item),
       child: PlainCard(
         selected: picked,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -285,28 +387,12 @@ class _HomeScreenState extends State<HomeScreen> {
               Positioned(
                 left: 8,
                 top: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                  // Legacy site badge: small outlined box on the surface colour.
-                  decoration: BoxDecoration(color: cs.surface, border: Border.all(color: cs.onSurface), borderRadius: BorderRadius.circular(3)),
-                  child: Text(item.isList ? '$badge 목록' : badge, style: text.labelSmall?.copyWith(fontWeight: FontWeight.w700)),
-                ),
+                child: _badge(item),
               ),
               Positioned(
                 right: 0,
                 top: 0,
-                child: _selecting
-                    ? PlainIconButton(picked ? Icons.check : Icons.circle_outlined, '선택', null,
-                        selected: picked, background: true, compact: true)
-                    : Row(children: [
-                        if (!marked) PlainIconButton(Icons.close, '삭제', () => _deleteKeys({item.key}), background: true, compact: true),
-                        if (marked) PlainIconButton(Icons.edit, '이름 바꾸기', () => _rename(item), background: true, compact: true),
-                        // Filled star either way; bookmarked inverts the disc.
-                        PlainIconButton(Icons.star, '즐겨찾기', () async {
-                          await Store.instance.toggleBookmark(item.key);
-                          setState(() {});
-                        }, selected: marked, background: true, compact: true),
-                      ]),
+                child: _actions(item, marked, background: true),
               ),
             ]),
           ),

@@ -44,11 +44,14 @@ String webProxied(String url, {String? referer}) {
 /// (`tool/cors_proxy.dart`).
 bool looksLikeChallenge(int status, String body) => status == 403 || status == 429 || isChallengePage(body);
 
-/// Cloudflare's interstitial. Its `/cdn-cgi/challenge-platform/` script and
+/// Cloudflare's interstitial. Its `orchestrate/chl_page` script and
 /// `_cf_chl_opt` only appear on challenge pages; normal pages may load other
-/// `/cdn-cgi/` scripts, so those alone do not count.
+/// `/cdn-cgi/` scripts, so those alone do not count. Neither does `cf-chl`:
+/// a Turnstile widget inside a normal page (Arca's comment form) adds an
+/// input with the id `cf-chl-widget-…`.
 bool isChallengePage(String body) =>
     body.contains('_cf_chl_opt') ||
-    body.contains('cf-chl') ||
+    body.contains('/orchestrate/chl_page/') ||
+    body.contains('id="challenge-error-text"') ||
     body.contains('cf-please-wait') ||
     body.contains('<title>Just a moment...</title>');

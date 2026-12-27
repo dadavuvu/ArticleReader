@@ -1,17 +1,36 @@
 import 'package:flutter/material.dart';
 
 import '../core/net.dart' show kWeb;
+import '../core/store.dart';
 
-/// Current theme; `MaterialApp` listens to it. Initialised from [Store] in main.
+/// Current theme; `MaterialApp` listens to it. Set by [loadSettings].
 final darkMode = ValueNotifier<bool>(false);
 
-/// Whole-interface zoom ([UiScale]) and the reader page style. Initialised
-/// from [Store] in main, changed in 설정.
+/// Whole-interface zoom ([UiScale]) and the reader page style. Set by
+/// [loadSettings], changed in 설정.
 final uiScale = ValueNotifier<double>(1.0);
 final textScale = ValueNotifier<double>(1.0);
 final lineSpacing = ValueNotifier<double>(1.6);
 final readerMargin = ValueNotifier<double>(1.0);
+final readerMarginV = ValueNotifier<double>(1.0);
+final readerLetterSpacing = ValueNotifier<double>(0);
 final sansReading = ValueNotifier<bool>(false);
+final boldReading = ValueNotifier<bool>(false);
+
+/// Copies the stored settings into the notifiers above: at launch, and after
+/// a backup restore or a reset.
+void loadSettings() {
+  final store = Store.instance;
+  darkMode.value = store.dark;
+  uiScale.value = store.number(NumSetting.uiScale);
+  textScale.value = store.number(NumSetting.textScale);
+  lineSpacing.value = store.number(NumSetting.lineSpacing);
+  readerMargin.value = store.number(NumSetting.margin);
+  readerMarginV.value = store.number(NumSetting.marginV);
+  readerLetterSpacing.value = store.number(NumSetting.letterSpacing);
+  sansReading.value = store.sansReading;
+  boldReading.value = store.boldReading;
+}
 
 /// Zooms everything below it, dialogs included: lays the app out in a
 /// smaller (or larger) logical screen and stretches it to the real one. Text,
@@ -459,12 +478,19 @@ class TopBar extends StatelessWidget {
         height: 64,
         padding: const EdgeInsets.only(left: 16, right: 4),
         decoration: BoxDecoration(border: Border(bottom: Eink.hairline(context))),
-        child: Row(children: [
-          Expanded(
-            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleLarge),
-          ),
-          ...actions,
-        ]),
+        child: LayoutBuilder(
+          builder: (context, c) => Row(children: [
+            Expanded(
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleLarge),
+            ),
+            // Shrinks only when the buttons alone are wider than the bar (a
+            // phone at a large 화면 배율).
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: c.maxWidth),
+              child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: actions)),
+            ),
+          ]),
+        ),
       );
 }
 
@@ -475,9 +501,11 @@ class Pager extends StatelessWidget {
   final VoidCallback? onPrev;
   final VoidCallback? onNext;
 
+  static const height = 52.0;
+
   @override
   Widget build(BuildContext context) => Container(
-        height: 52,
+        height: height,
         decoration: BoxDecoration(border: Border(top: Eink.hairline(context))),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           // As in the legacy pagers, an unavailable direction is hidden (space

@@ -24,11 +24,16 @@ class Store {
   static const kUiScale = 'ArticleReaderUiScale';
   static const kLineSpacing = 'ArticleReaderLineSpacing';
   static const kMargin = 'ArticleReaderMargin';
+  static const kMarginV = 'ArticleReaderMarginV';
+  static const kLetterSpacing = 'ArticleReaderLetterSpacing';
   static const kReadingFont = 'ArticleReaderReadingFont';
+  static const kReadingWeight = 'ArticleReaderReadingWeight';
+  static const kHomeView = 'ArticleReaderHomeView';
   static const kCustomNames = 'ArticleReaderCustomNames';
   static const appKeys = [
     kRecent, kBookmarks, kVisited, kPageRestore, kTheme, kChannel, //
-    kTextScale, kUiScale, kLineSpacing, kMargin, kReadingFont, kCustomNames,
+    kTextScale, kUiScale, kLineSpacing, kMargin, kReadingFont, kCustomNames, //
+    kMarginV, kLetterSpacing, kReadingWeight, kHomeView,
   ];
 
   static const _maxPageRestore = 100;
@@ -198,12 +203,39 @@ class Store {
 
   /// Value of a numeric setting, clamped and snapped (a backup may hold
   /// anything).
-  double number(NumSetting s) => s.snap(double.tryParse(_prefs.getString(s.key) ?? '') ?? s.fallback);
-  Future<void> setNumber(NumSetting s, double v) => _write(s.key, s.snap(v).toString());
+  double number(NumSetting s) {
+    var raw = _prefs.getString(s.key);
+    // One 여백 setting used to cover all four sides.
+    if (raw == null && s == NumSetting.marginV) raw = _prefs.getString(kMargin);
+    return s.snap(double.tryParse(raw ?? '') ?? s.fallback);
+  }
+
+  Future<void> setNumber(NumSetting s, double v) async {
+    // From here on the two margins differ, so stop inheriting (see [number]).
+    if (s == NumSetting.margin && !_prefs.containsKey(kMarginV)) {
+      await _write(kMarginV, number(NumSetting.marginV).toString());
+    }
+    await _write(s.key, s.snap(v).toString());
+  }
 
   /// Reader body in Dotum instead of Batang.
   bool get sansReading => _prefs.getString(kReadingFont) == 'dotum';
   Future<void> setSansReading(bool v) => _write(kReadingFont, v ? 'dotum' : 'batang');
+
+  /// Reader body in bold.
+  bool get boldReading => _prefs.getString(kReadingWeight) == 'bold';
+  Future<void> setBoldReading(bool v) => _write(kReadingWeight, v ? 'bold' : 'normal');
+
+  /// Puts every 본문 스타일 setting back to its default.
+  Future<void> resetReading() async {
+    for (final k in [kTextScale, kLineSpacing, kLetterSpacing, kMargin, kMarginV, kReadingFont, kReadingWeight]) {
+      await _prefs.remove(k);
+    }
+  }
+
+  /// Home screen as rows instead of cover cards.
+  bool get homeList => _prefs.getString(kHomeView) == 'list';
+  Future<void> setHomeList(bool v) => _write(kHomeView, v ? 'list' : 'grid');
 
   bool get testChannel => _prefs.getString(kChannel) == 'test';
   Future<void> setTestChannel(bool v) => _write(kChannel, v ? 'test' : 'stable');
@@ -273,16 +305,22 @@ class NumSetting {
   final double min, max, step, fallback;
 
   /// Reader text size. 1.0 = 30 lines of the default spacing per screen height.
-  static const textScale = NumSetting._(Store.kTextScale, min: 0.5, max: 2.5, step: 0.1);
+  static const textScale = NumSetting._(Store.kTextScale, min: 0.5, max: 2.5, step: 0.05);
 
   /// Whole-interface zoom, 1.0 = as designed.
-  static const uiScale = NumSetting._(Store.kUiScale, min: 0.8, max: 1.5, step: 0.1);
+  static const uiScale = NumSetting._(Store.kUiScale, min: 0.8, max: 1.5, step: 0.05);
 
   /// Reader line height as a multiple of the font size.
-  static const lineSpacing = NumSetting._(Store.kLineSpacing, min: 1.2, max: 2.2, step: 0.1, fallback: 1.6);
+  static const lineSpacing = NumSetting._(Store.kLineSpacing, min: 1.2, max: 3.0, step: 0.1, fallback: 1.6);
 
-  /// Reader page margins, 1.0 = the default book margins.
-  static const margin = NumSetting._(Store.kMargin, min: 0.5, max: 2.0, step: 0.25);
+  /// Reader side margins, 1.0 = the default book margins.
+  static const margin = NumSetting._(Store.kMargin, min: 0.5, max: 2.0, step: 0.05);
+
+  /// Reader top and bottom margins, likewise.
+  static const marginV = NumSetting._(Store.kMarginV, min: 0.5, max: 2.0, step: 0.05);
+
+  /// Extra space between reader letters as a fraction of the font size.
+  static const letterSpacing = NumSetting._(Store.kLetterSpacing, min: -0.05, max: 0.2, step: 0.01, fallback: 0);
 
   /// [v] clamped to the range and rounded to a step. Rounded to 2 decimals so
   /// steps compare equal (0.1 * 3 is not 0.3).

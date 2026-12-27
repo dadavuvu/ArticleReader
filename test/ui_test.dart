@@ -4,6 +4,7 @@ import 'package:articlereader/core/models.dart';
 import 'package:articlereader/core/store.dart';
 import 'package:articlereader/core/updater.dart';
 import 'package:articlereader/main.dart';
+import 'package:articlereader/ui/appearance_screen.dart';
 import 'package:articlereader/ui/reader_screen.dart';
 import 'package:articlereader/ui/settings_screen.dart';
 import 'package:articlereader/ui/theme.dart';
@@ -27,7 +28,7 @@ void main() {
   Future<void> boot(WidgetTester tester, {Map<String, Object> prefs = const {}}) async {
     SharedPreferences.setMockInitialValues(prefs);
     await tester.runAsync(Store.init);
-    darkMode.value = Store.instance.dark;
+    loadSettings();
     await tester.pumpWidget(const ArticleReaderApp());
     await tester.pump();
   }
@@ -165,6 +166,82 @@ void main() {
     lineSpacing.value = 1.6;
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2)); // page-number timer
+  });
+
+  testWidgets('home switches between covers and list, and remembers it', (tester) async {
+    await boot(tester);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 20; i++) {
+        await Store.instance.addRecent(Item(site: Site.text, id: 'n$i', title: '글 $i'));
+      }
+    });
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(const ArticleReaderApp());
+    await tester.pump();
+    expect(find.byType(PlainCard), findsNWidgets(9));
+    await tester.tap(find.text('다음'));
+    await tester.pump();
+    expect(find.text('글 10'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('목록으로 보기'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(PlainCard), findsNothing);
+    expect(find.text('글 10'), findsOneWidget, reason: 'the page with the same item stays open');
+    expect(Store.instance.homeList, isTrue);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('style preview follows the controls, on a phone at any zoom', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await boot(tester);
+    await tester.tap(find.bySemanticsLabel('설정'));
+    await tester.pump();
+    await tester.tap(find.text('본문 스타일'));
+    await tester.pump();
+    expect(find.byType(AppearanceScreen), findsOneWidget);
+
+    Text body() => tester.widget<Text>(find.textContaining('골목 끝'));
+    final before = body().style!.fontSize!;
+    await tester.tap(find.bySemanticsLabel('키우기').first);
+    await tester.pump();
+    expect(textScale.value, 1.05);
+    expect(body().style!.fontSize, greaterThan(before));
+
+    // Holding repeats until the finger lifts.
+    final hold = await tester.startGesture(tester.getCenter(find.bySemanticsLabel('키우기').first));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 700));
+    await hold.up();
+    await tester.pump(const Duration(seconds: 1));
+    expect(textScale.value, 1.2);
+
+    await tester.ensureVisible(find.text('굵게'));
+    await tester.tap(find.text('굵게'));
+    await tester.pump();
+    expect(body().style!.fontWeight, FontWeight.w700);
+    expect(Store.instance.boldReading, isTrue);
+
+    for (final v in [NumSetting.textScale.min, NumSetting.textScale.max]) {
+      textScale.value = v;
+      readerMarginV.value = 2;
+      uiScale.value = 1.5;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+    uiScale.value = 1;
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('기본값으로'));
+    await tester.pump();
+    await tester.tap(find.text('되돌리기'));
+    await tester.pump();
+    await tester.pump();
+    expect((textScale.value, readerMarginV.value, boldReading.value), (1.0, 1.0, false));
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
   testWidgets('launch update dialog shows the found version without checking again', (tester) async {
