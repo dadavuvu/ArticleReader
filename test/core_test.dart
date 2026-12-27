@@ -8,6 +8,7 @@ import 'package:articlereader/core/paginator.dart';
 import 'package:articlereader/core/sites.dart';
 import 'package:articlereader/core/store.dart';
 import 'package:articlereader/core/updater.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -357,6 +358,25 @@ void main() {
       expect(s.boldReading, isFalse);
     });
 
+    test('update download is kept, reused, and never left half done', () async {
+      final adapter = _Bytes([1, 2, 3, 4]);
+      Updater.downloadAdapter = adapter;
+      addTearDown(() => Updater.downloadAdapter = null);
+      UpdateInfo info(String tag, int size) => UpdateInfo('1.0', tag, true, 'https://example.com/a.apk', apkSize: size);
+      final progress = <double>[];
+      final apk = await Updater.download(info('v2.0', 4), onProgress: progress.add);
+      expect(await apk.readAsBytes(), [1, 2, 3, 4]);
+      expect(progress.last, 1.0);
+      await Updater.download(info('v2.0', 4));
+      expect(adapter.requests, 1, reason: 'already there');
+
+      await expectLater(Updater.download(info('v2.1', 9)), throwsA(isA<ScrapeException>()));
+      expect(apk.existsSync(), isFalse, reason: 'the older version is dropped');
+      expect(File(apk.path.replaceFirst('v2.0', 'v2.1')).existsSync(), isFalse, reason: 'truncated');
+      await Updater.clearDownloads();
+      expect(apk.parent.existsSync(), isFalse);
+    });
+
     test('visited key matches legacy URL format', () async {
       await Store.instance.markVisited(Site.arca, 'c', '7');
       expect(Store.instance.visited, contains('/arcalive?channelId=c&articleNo=7'));
@@ -380,4 +400,22 @@ void main() {
       expect(() => Backup.restore('not json'), throwsFormatException);
     });
   });
+}
+
+/// Answers every request with [bytes].
+class _Bytes implements HttpClientAdapter {
+  _Bytes(this.bytes);
+  final List<int> bytes;
+  var requests = 0;
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? body, Future<void>? cancel) async {
+    requests++;
+    return ResponseBody.fromBytes(bytes, 200, headers: {
+      Headers.contentLengthHeader: ['${bytes.length}'],
+    });
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -102,16 +103,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
 }
 
-/// Checks for a new version once at launch, quietly: the dialog opens only
-/// when there is one, and a failed check (offline) says nothing.
+/// Checks for a new version once at launch, quietly, and downloads it unless
+/// the network is metered. The dialog then opens on the home screen, never
+/// over an article; a failed check (offline) says nothing.
 Future<void> checkUpdateOnLaunch(BuildContext? Function() context) async {
   try {
     final info = await Updater.check(testChannel: Store.instance.testChannel);
-    if (!info.available) return;
+    if (!info.available) return await Updater.clearDownloads();
+    if (info.canInstall && info.apkUrl != null && !await Updater.metered()) {
+      try {
+        await Updater.download(info);
+      } catch (_) {
+        // 설치 in the dialog tries again.
+      }
+    }
+    await _untilHome(context);
     final c = context();
     if (c != null && c.mounted) await showPlain<void>(c, (_) => UpdateDialog(found: info));
   } catch (_) {
     // Offline or GitHub down; 설정 > 업데이트 확인 shows the error.
+  }
+}
+
+/// Completes when the home screen is the one showing.
+Future<void> _untilHome(BuildContext? Function() context) async {
+  bool away() {
+    final c = context();
+    return c != null && c.mounted && Navigator.of(c).canPop();
+  }
+
+  while (away()) {
+    final moved = Completer<void>();
+    void listener() {
+      if (!moved.isCompleted) moved.complete();
+    }
+
+    NavHistory.instance.addListener(listener);
+    await moved.future;
+    NavHistory.instance.removeListener(listener);
+    // The pop that notified is still in progress.
+    await WidgetsBinding.instance.endOfFrame;
   }
 }
 
@@ -129,6 +160,37 @@ class _UpdateDialogState extends State<UpdateDialog> {
   bool _busy = false;
   String? _error;
   late UpdateInfo? _info = widget.found;
+
+  /// What the install is doing, shown in place of the buttons' hint.
+  String? _step;
+
+  Future<void> _install(UpdateInfo info) async {
+    void step(String? s) {
+      if (mounted && s != _step) setState(() => _step = s);
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+      _step = '받는 중...';
+    });
+    try {
+      // In steps of 10%: every change redraws the e-ink panel.
+      final apk = await Updater.download(info, onProgress: (p) => step('받는 중... ${(p * 10).floor() * 10}%'));
+      if (!mounted) return; // closed meanwhile; the APK stays for next time
+      step('설치 중...');
+      await Updater.install(apk);
+    } catch (e) {
+      if (mounted) setState(() => _error = ErrorBox.describe(e));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _step = null;
+        });
+      }
+    }
+  }
 
   Future<void> _check() async {
     setState(() {
@@ -157,24 +219,28 @@ class _UpdateDialogState extends State<UpdateDialog> {
         const DialogTitle('업데이트'),
         // Stable users never see channels; the choice is in 설정.
         if (_test) ...[Text('테스트 채널', style: Theme.of(context).textTheme.titleSmall), const SizedBox(height: 8)],
-        if (_busy) Text('확인 중...', style: body),
+        if (_busy && _step == null) Text('확인 중...', style: body),
         if (_error != null) Text(_error!, style: body),
         if (info != null) ...[
           Text('현재 버전  ${info.current}', style: body),
           Text('최신 버전  ${info.latest}', style: body),
           const SizedBox(height: 8),
           Text(info.available ? '새 버전이 있습니다.' : '최신 버전입니다.', style: Theme.of(context).textTheme.titleSmall),
+          if (info.available && info.canInstall) ...[
+            const SizedBox(height: 8),
+            Text(_step ?? '설치하면 앱이 닫힙니다. 설치 후 다시 열어 주세요.', style: body),
+          ],
         ],
         DialogActions([
           PlainButton('닫기', () => Navigator.pop(context)),
           PlainButton('확인', _busy ? null : _check, filled: info == null || !info.available),
           if (info != null && info.available && info.apkUrl != null)
-            PlainButton(
-              '새 버전 받기',
-              () => launchUrl(Uri.parse(info.apkUrl!), mode: LaunchMode.externalApplication),
-              filled: true,
-              icon: Icons.download,
-            ),
+            if (info.canInstall)
+              PlainButton('설치', _busy ? null : () => _install(info), filled: true, icon: Icons.system_update_alt)
+            else
+              // A debug build cannot be replaced; the release installs beside it.
+              PlainButton('새 버전 받기', () => launchUrl(Uri.parse(info.apkUrl!), mode: LaunchMode.externalApplication),
+                  filled: true, icon: Icons.download),
         ]),
       ],
     );

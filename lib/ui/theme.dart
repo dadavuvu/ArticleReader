@@ -559,6 +559,8 @@ class ErrorBox extends StatelessWidget {
         'TIMEOUT' => '응답 시간이 초과되었습니다.',
         'NETWORK' => '네트워크에 연결할 수 없습니다.',
                 'CHALLENGE_FAILED' => '사이트의 봇 확인을 통과하지 못했습니다.',
+        'DOWNLOAD_FAILED' => '새 버전을 받지 못했습니다. 다시 시도해 주세요.',
+        'INSTALL_FAILED' => '설치하지 못했습니다.',
         'WEB_PROXY_DOWN' => 'Chrome 미리보기용 프록시가 꺼져 있습니다. dart run tool/cors_proxy.dart 를 실행하세요.',
         'GALLERY_NOT_FOUND' || 'UNKNOWN_GALLERY' => '갤러리/채널을 찾을 수 없습니다.',
         'ARTICLE_NOT_FOUND' => '글을 찾을 수 없습니다.',

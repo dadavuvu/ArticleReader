@@ -251,7 +251,37 @@ void main() {
       home: const Scaffold(body: UpdateDialog(found: UpdateInfo('1.06', 'v1.08', true, 'https://example.com/a.apk'))),
     ));
     expect(find.text('최신 버전  v1.08'), findsOneWidget);
-    expect(find.text('새 버전 받기'), findsOneWidget);
+    expect(find.text('설치'), findsOneWidget);
     expect(find.text('확인 중...'), findsNothing);
+  });
+
+  testWidgets('install hands the downloaded APK to Android and reports a failure', (tester) async {
+    await boot(tester);
+    await tester.runAsync(() async {
+      await Directory('${tmp.path}/updates').create();
+      await File('${tmp.path}/updates/v1.08.apk').writeAsBytes([1, 2, 3]);
+    });
+    const channel = MethodChannel('articlereader/update');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      throw PlatformException(code: 'INSTALL_FAILED');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(MaterialApp(
+      theme: Eink.theme(dark: false),
+      home: const Scaffold(
+          body: UpdateDialog(found: UpdateInfo('1.06', 'v1.08', true, 'https://example.com/a.apk', apkSize: 3))),
+    ));
+    await tester.tap(find.text('설치'));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(calls.single.method, 'install');
+    expect((calls.single.arguments as Map)['path'], endsWith('v1.08.apk'));
+    expect(find.text('설치하지 못했습니다.'), findsOneWidget);
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 }
